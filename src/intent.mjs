@@ -1,5 +1,5 @@
 // Turning "@PUAbird 我今天的紀錄" into the slash command it means. The model picks the command
-// (not counted toward the @ chat budget); the existing command handler then runs it, so the
+// (not counted toward the @PUAbird chat budget); the existing command handler then runs it, so the
 // result looks exactly like the slash command's.
 import { MessageFlags } from 'discord.js';
 import { formatId } from './ids.mjs';
@@ -11,7 +11,7 @@ export function looksLikeCommand(input) {
   return commandWords.test(input);
 }
 
-export const commandInstructions = `你幫 Discord bot 判斷使用者 @ 它的這句話，是不是想執行下面其中一個指令。只輸出一行 JSON，不要任何其他文字。
+export const commandInstructions = `你幫 Discord bot 判斷使用者 @PUAbird 的這句話，是不是想執行下面其中一個指令。只輸出一行 JSON，不要任何其他文字。
 可用的指令與欄位：
 {"command":"my-summary","date":"YYYYMMDD 可省略"}：看自己的紀錄、待辦、今天做了什麼。
 {"command":"leaderboard"}：看大家今天的完成紀錄與待辦、榜單、排行。
@@ -19,7 +19,7 @@ export const commandInstructions = `你幫 Discord bot 判斷使用者 @ 它的�
 {"command":"goal-add","title":"要做的事，120 字內","deadline":"可省略，HH:MM 或 YYYY-MM-DD HH:MM"}：新增待辦、目標、提醒自己要做某事。
 {"command":"goal-done","id":"待辦 ID","note":"可省略"}：把某個待辦標記完成。
 {"command":"remove","id":"紀錄 ID"}：刪除、移除一筆自己的回報或待辦。
-{"command":"budget"}：問 @ 聊天額度還剩多少。
+{"command":"budget"}：問 @PUAbird 聊天額度還剩多少。
 {"command":"bird-help"}：問有哪些指令、怎麼用。
 {"command":"none"}：其他情況，包括閒聊、提問、吐槽，或只是提到這些字但沒有要執行。
 規則：

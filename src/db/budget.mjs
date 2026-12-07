@@ -1,7 +1,7 @@
-// The @ chat budget: message_budget counts replies per budget round, codex_budget tracks the
+// The @PUAbird chat budget: message_budget counts replies per budget round, codex_budget tracks the
 // Codex quota window that decides when a round starts.
 
-// @ chat replies each thread gets per budget round.
+// @PUAbird chat replies each thread gets per budget round.
 export const MESSAGE_LIMIT = 50;
 
 export function openMessageBudget(db) {
@@ -53,7 +53,7 @@ export function openCodexBudget(db, defaultLimit, legacyDailyKey) {
   }
   if (!columns.has('notice_text')) db.exec("ALTER TABLE codex_budget ADD COLUMN notice_text TEXT NOT NULL DEFAULT ''");
   // Rest and revival notices used to cost one reply and carried a debt when the budget was full.
-  // Only @ chat counts now, so the debt column is gone.
+  // Only @PUAbird chat counts now, so the debt column is gone.
   if (columns.has('notice_debt')) db.exec('ALTER TABLE codex_budget DROP COLUMN notice_debt');
   const get = db.prepare('SELECT * FROM codex_budget WHERE id = 1');
   const update = db.prepare('UPDATE codex_budget SET budget_key = ?, reset_at = ?, blocked = ? WHERE id = 1');

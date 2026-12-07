@@ -5,12 +5,12 @@ import { instructions } from '../persona/index.mjs';
 import { bannedIn } from '../persona/words.mjs';
 import { taipeiDayAt } from '../time.mjs';
 
-// Only chat where a member @-mentions the bird counts toward MESSAGE_LIMIT. Daily replies,
+// Only chat where a member @-mentions PUAbird counts toward MESSAGE_LIMIT. Daily replies,
 // roll calls, comebacks, leaderboard summaries, goal reminders and unprompted remarks are free.
 export const BUDGETED_TASK = '被標註聊天';
 
 // Returns bird(task, context), which writes PUAbird's line, and bird.command(context), which
-// reads which slash command an @ message means (null when it is just chat).
+// reads which slash command an @PUAbird message means (null when it is just chat).
 export function createBird({ backend, key, model, request = fetch, runCodex }) {
   const runCli = backend === 'codex' ? runCodex : undefined;
   if (backend !== 'openai' && !runCli) throw new Error(`缺少 ${backend} CLI 執行設定`);

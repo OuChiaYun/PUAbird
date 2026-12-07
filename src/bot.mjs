@@ -52,7 +52,7 @@ const noMentions = { parse: [] };
 const retryWindow = 60 * 60 * 1000;
 const minute = 60_000;
 
-// The budget counts only @ chat (BUDGETED_TASK). `blocked` means the Codex account itself is
+// The budget counts only @PUAbird chat (BUDGETED_TASK). `blocked` means the Codex account itself is
 // out of quota, so no model call can succeed and every feature falls back to fixed text.
 function modelBudget(state, now = Date.now()) {
   const codex = readCodexLimits ? state.codexBudget.get() : null;
@@ -314,8 +314,8 @@ function budgetText(state, now) {
   const reset = !codex ? '台灣時間午夜重置。' : codex.reset_at
     ? `依 Codex 額度視窗重置，下次檢查點 <t:${Math.floor(codex.reset_at / 1000)}:R>。`
     : '等 Codex 回報額度重置時間。';
-  return blocked ? blockedNotice : `本串這輪還剩 **${remaining} / ${limit} 則** @情勒鳥 聊天額度。${reset}
--# 只有 @ 鳥聊天會扣額度；/daily、點名、回嘴、榜單、待辦提醒和 @ 鳥代下指令都不扣。`;
+  return blocked ? blockedNotice : `本串這輪還剩 **${remaining} / ${limit} 則** @PUAbird 聊天額度。${reset}
+-# 只有 @PUAbird 聊天會扣額度；/daily、點名、回嘴、榜單、待辦提醒和 @PUAbird 代下指令都不扣。`;
 }
 
 // Runs a daily-report or goal command; PUAbird's reply under a post never counts toward the budget.
@@ -340,7 +340,7 @@ async function runMentionCommand(thread, message, input) {
   if (!modelBudget(thread.state).blocked) {
     command = await bird.command(commandContext(input, checkins, message.author.id, day, message.createdTimestamp))
       .catch(error => {
-        console.error('判斷 @ 指令失敗', error.code ?? error.message);
+        console.error('判斷 @PUAbird 指令失敗', error.code ?? error.message);
         return ruleCommand(input);
       });
   } else {

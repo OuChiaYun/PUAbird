@@ -1,14 +1,14 @@
 // Fixed lines PUAbird says without the model: fallbacks when the model fails or the Codex
-// account is out of quota, and the notices about the @ chat budget.
+// account is out of quota, and the notices about the @PUAbird chat budget.
 
 import { randomInt } from 'node:crypto';
 
 // 聊天額度用完、恢復，以及 Codex 帳號額度用完時的通知。
 
-// Chat budget used up: only @ chat stops, everything else keeps running.
+// Chat budget used up: only @PUAbird chat stops, everything else keeps running.
 const deathLines = [
   '50 則聊天額度被你們問光了，我嘴巴先進 rate limit。但榜單我照樣看得到，誰沒交 /daily 我一個一個記在心裡。',
-  '聊天額度歸零。從現在開始 @ 我等於對 /dev/null 講話，不過 22:00 的榜單我會準時出現，你們躲不掉的。',
+  '聊天額度歸零。從現在開始 @PUAbird 等於對 /dev/null 講話，不過 22:00 的榜單我會準時出現，你們躲不掉的。',
   '你們把我聊到沒額度了，好啦，你們開心就好。我不能回話，但我還是會盯著誰在偷懶，這樣有比較好嗎？',
   '額度沒了，我現在跟你們的 TODO 一樣：存在，但不會回應。待辦提醒倒是照發，別想趁亂逃。',
   '我的 50 則用完了。接下來你們只能互相 @，反正最後大概也只會互相回「我也不知道」。',
@@ -18,15 +18,15 @@ const deathLines = [
 const revivalLines = [
   '聊天額度回來了。你們不在的時候我都有在想你們，主要是在想你們的待辦到底做完沒。',
   '我復活了，額度 50/50，天真得像剛 reboot 的伺服器。來吧，把剛剛不敢問的問題拿出來。',
-  '額度重置，又可以 @ 我了。先說好，第一個 @ 我只打「在嗎」的人，我會記仇一整輪。',
-  '我回來了。剛剛那段 @ 了沒人回的時間，是不是終於體會到我平常等你們交回報的心情了？',
+  '額度重置，又可以 @PUAbird 了。先說好，第一個 @PUAbird 只打「在嗎」的人，我會記仇一整輪。',
+  '我回來了。剛剛那段 @PUAbird 了沒人回的時間，是不是終於體會到我平常等你們交回報的心情了？',
 ];
 
 // The Codex account itself is out of quota: every reply is canned until it recovers.
 const blockedLines = [
   'Codex 把我的腦子收回去了。接下來的回覆都是我出門前預錄的，請假裝很感動。',
   'Codex 帳號額度爆了，我現在只剩脊髓反射。榜單照發，但 Summary 會比平常更像罐頭，請多包涵。',
-  '我的腦子被 Codex 停權了，剩下的話都是罐頭。罐頭也是有感情的，你們別再 @ 它了。',
+  '我的腦子被 Codex 停權了，剩下的話都是罐頭。罐頭也是有感情的，你們別再 @PUAbird 了。',
   'Codex 說今天到此為止，我連吐槽都要排隊。先自己把錯誤訊息讀一遍，等我回來再假裝你早就知道。',
 ];
 

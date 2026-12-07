@@ -44,7 +44,7 @@ export function openChatLog(db) {
   `);
   const clip = text => text.trim().slice(0, contentLimit);
   return {
-    // A member's message. toBird: it @-mentions the bird, replies to the bird, or is a comeback.
+    // A member's message. toBird: it @-mentions PUAbird, replies to the bird, or is a comeback.
     record({ id, authorId, day, at, content, toBird = false }) {
       if (!content?.trim()) return;
       insert.run(id, authorId, day, at, clip(content), 0, Number(toBird), null);
