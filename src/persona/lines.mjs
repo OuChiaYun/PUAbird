@@ -90,12 +90,9 @@ export function noteFallback(random = randomInt) {
 
 // 早上待辦公告的 Note（加油打氣），模型寫不出來時用。
 const morningNoteLines = [
-  '早安！今天的待辦一件一件來就好，做完一件就值得一杯飲料。貓頭鷹先去補眠，回來替你們鼓掌。',
-  '待辦清單看起來很長，但它其實很怕你，只要你一打開它就會開始變短。加油！',
-  '有逾期的也別慌，現在補上就是今天最帥的人。我熬夜等你們好消息喔。',
-  '今天不用一次做完全部，只要比昨天的自己多做一點點，貓頭鷹就會在樹上幫你們拍手。',
+  '早安。提醒一下，待辦放著不會發酵成功，只會發酵成你的黑歷史。',
+  '你的待辦清單不是 README，寫得再漂亮也不會自己跑起來。去 run 一下吧。',
+  '拖延的最高境界，是把「明天再說」說到變成部落格系列文。今天就斷更它。',
+  '世界上最快的演算法，是你決定現在打開待辦的那一秒。剩下的複雜度，交給中午的便當。',
 ]
-
-export function morningNoteFallback(random = randomInt) {
-  return morningNoteLines[random(morningNoteLines.length)];
 }
