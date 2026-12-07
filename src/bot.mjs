@@ -18,6 +18,7 @@ import { buildDailyLeaderboard, scheduledLeaderboardDay } from './leaderboard.mj
 import { BUDGETED_TASK, createBird, generateWithBudget, parseMentionReply } from './model/bird.mjs';
 import { createCodexLimitsReader, createCodexRunner } from './model/codex.mjs';
 import { selfDescription } from './persona/character.mjs';
+import { pickDailyMood } from './persona/moods.mjs';
 import { blockedNotice, codexNotice, goalReminderFallback } from './persona/lines.mjs';
 import { DAY, roundAt, taipeiDayAt } from './time.mjs';
 
@@ -326,7 +327,7 @@ function budgetText(state, now) {
 function runCheckinCommand(thread, interaction, day) {
   return handleCheckinCommand(interaction, thread.state.checkins, day, async (task, input) => {
     const line = await generateReply(thread.state, task,
-      { ...input, recentReplies: thread.recentQuips });
+      { ...input, ...(task === '每日回報接話' ? { mode: pickDailyMood() } : {}), recentReplies: thread.recentQuips });
     if (line) thread.recentQuips = [line, ...thread.recentQuips].slice(0, 8);
     return line;
   });

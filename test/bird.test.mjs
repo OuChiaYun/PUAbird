@@ -11,6 +11,7 @@ import { openState } from '../src/db/index.mjs';
 import { BUDGETED_TASK, createBird, generateWithBudget, parseMentionReply } from '../src/model/bird.mjs';
 import { codexLimitSnapshot, createCodexLimitsReader } from '../src/model/codex.mjs';
 import { codexNotice } from '../src/persona/lines.mjs';
+import { dailyMoods, pickDailyMood } from '../src/persona/moods.mjs';
 import { DAY, roundAt, taipeiDayAt } from '../src/time.mjs';
 
 test('只有被 @ 的聊天計入額度', () => {
@@ -290,4 +291,14 @@ test('沒有當事人樣本時也會依 thread 內容現寫，模型故障會回
   assert.equal(await bird('點名', { samples: [], thread }), '趁 build 還在跑先開個 issue 會怎樣');
   const broken = createBird({ backend: 'codex', runCodex: async () => { throw new Error('offline'); } });
   await assert.rejects(broken('點名', { samples: [], thread }), /offline/);
+});
+
+test('每日回報接話的口氣依權重抽：多數情勒，偶爾反問或嗆', () => {
+  const total = dailyMoods.reduce((sum, { weight }) => sum + weight, 0);
+  const counts = {};
+  for (let roll = 0; roll < total; roll++) {
+    const mood = pickDailyMood(() => roll);
+    counts[mood] = (counts[mood] ?? 0) + 1;
+  }
+  assert.deepEqual(counts, { 情勒: 6, 反問: 2, 嗆: 2 });
 });
