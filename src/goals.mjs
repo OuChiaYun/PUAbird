@@ -22,13 +22,14 @@ export function goalLine(goal) {
   return `#${formatId(goal.id)} ${escapeMarkdown(goal.title)}`;
 }
 
-export function goalBoard(rows, heading, now) {
+// markOverdue: false leaves out the （已逾期） marks, as the 11:00 reminder does.
+export function goalBoard(rows, heading, now, markOverdue = true) {
   const pages = [`**${heading}｜${rows.length} 件**`];
   if (!rows.length) return [`${pages[0]}\n目前沒有待辦事項。`];
   let owner;
   for (const goal of rows) {
     const label = `**<@${goal.owner}>**`;
-    const overdue = goal.due <= now ? '（已逾期）' : '';
+    const overdue = markOverdue && goal.due <= now ? '（已逾期）' : '';
     const line = `- ${goalLine(goal)}｜截止 <t:${Math.floor(goal.due / 1000)}:f>${overdue}`;
     const section = owner === goal.owner ? line : `\n${label}\n${line}`;
     if (pages.at(-1).length + section.length + 1 > 2000) {
@@ -41,14 +42,13 @@ export function goalBoard(rows, heading, now) {
   return pages;
 }
 
-// The 11:00 post: everyone's open goals, then a Note. now is the time the board is for, so
-// overdue marks match that moment; recentNotes are the Notes of the last few mornings.
+// The 11:00 post: everyone's open goals, then a Note. It does not call out overdue goals.
+// recentNotes are the Notes of the last few mornings.
 export async function buildMorningBoard(goals, bird, now, recentNotes = [], heading = '早安，大家今天的待辦') {
-  const pages = goalBoard(goals, heading, now);
+  const pages = goalBoard(goals, heading, now, false);
   const note = await bird('早晨待辦 Note', {
     // Counts only: the Note is about having goals, not about what they say.
     open: goals.length,
-    overdue: goals.filter(goal => goal.due <= now).length,
     recentNotes,
   }).catch(() => null);
   const section = `**Note**\n${note || morningNoteFallback()}`;

@@ -428,10 +428,9 @@ test('早上的待辦公告最後附一則 Note，模型失敗時用備用句，
   }, day + 11 * hour, ['昨天的 Note']);
   assert.deepEqual(seen, {
     open: 2,
-    overdue: 1,
     recentNotes: ['昨天的 Note'],
   });
-  assert.match(pages[0], /^\*\*早安，大家今天的待辦｜2 件\*\*\n\n\*\*<@111>\*\*\n- #00000001 寫報告｜截止 <t:\d+:f>（已逾期）\n\n\*\*<@222>\*\*\n- #00000002 修 CI[^\n]*\n\n\*\*Note\*\*\n我不會再提醒你們了。明天 11:00 見。$/);
+  assert.match(pages[0], /^\*\*早安，大家今天的待辦｜2 件\*\*\n\n\*\*<@111>\*\*\n- #00000001 寫報告｜截止 <t:\d+:f>\n\n\*\*<@222>\*\*\n- #00000002 修 CI[^\n]*\n\n\*\*Note\*\*\n我不會再提醒你們了。明天 11:00 見。$/);
   const fallback = await buildMorningBoard(goals, async () => { throw new Error('offline'); }, day + 11 * hour);
   assert.match(fallback.at(-1), /\*\*Note\*\*\n\S/);
   assert.ok(checkinCommands.some(command => command.name === 'test-reminder'));
