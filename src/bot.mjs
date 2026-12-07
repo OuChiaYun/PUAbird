@@ -365,6 +365,9 @@ async function handleInteraction(interaction) {
       return interaction.reply({ content: budgetText(thread.state, interaction.createdTimestamp), flags: MessageFlags.Ephemeral });
     }
     if (interaction.commandName === 'test-reminder') {
+      if (!canManageLeaderboard(interaction)) {
+        return interaction.reply({ content: '需要管理討論串或管理伺服器權限。', flags: MessageFlags.Ephemeral });
+      }
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       const at = nextMorningAt(Date.now(), taipeiDayAt());
       const open = thread.state.checkins.goals.list();
@@ -593,27 +596,30 @@ client.on(Events.MessageUpdate, (_, message) => {
   if (chat && typeof message.content === 'string') chat.edit(message.id, message.content);
 });
 
+// The admin previews are registered in each thread's server, where they show up at once.
+const previewCommands = new Set(['test-leaderboard', 'test-reminder']);
+
 async function registerLeaderboardPreview() {
-  const command = checkinCommands.find(command => command.name === 'test-leaderboard');
-  const { contexts, ...definition } = command.toJSON();
+  const definitions = checkinCommands.filter(command => previewCommands.has(command.name))
+    .map(command => { const { contexts, ...definition } = command.toJSON(); return definition; });
   const guilds = new Map();
   for (const channelId of threads.keys()) {
     try {
       const channel = await client.channels.fetch(channelId);
       if (channel?.isThread()) guilds.set(channel.guildId, channel.guild);
-      else console.error(`無法為 ${channelId} 註冊 /test-leaderboard：設定的 ID 不是討論串`);
+      else console.error(`無法為 ${channelId} 註冊預覽指令：設定的 ID 不是討論串`);
     } catch (error) {
-      console.error(`無法讀取討論串 ${channelId} 以註冊 /test-leaderboard`, error.code ?? error.message);
+      console.error(`無法讀取討論串 ${channelId} 以註冊預覽指令`, error.code ?? error.message);
     }
   }
-  await Promise.all([...guilds.values()].map(async guild => {
+  await Promise.all([...guilds.values()].flatMap(guild => definitions.map(async definition => {
     try {
       await guild.commands.create(definition);
-      console.log(`/test-leaderboard 已註冊到 ${guild.name}`);
+      console.log(`/${definition.name} 已註冊到 ${guild.name}`);
     } catch (error) {
-      console.error(`無法在 ${guild.name} 註冊 /test-leaderboard`, error.code ?? error.message);
+      console.error(`無法在 ${guild.name} 註冊 /${definition.name}`, error.code ?? error.message);
     }
-  }));
+  })));
 }
 
 client.once(Events.ClientReady, ready => {
@@ -635,15 +641,15 @@ client.once(Events.ClientReady, ready => {
     setInterval(monitor, 15_000);
   }
   for (const command of checkinCommands) {
-    if (command.name === 'test-leaderboard') continue;
+    if (previewCommands.has(command.name)) continue;
     void ready.application.commands.create(command.toJSON()).catch(error =>
       console.error(`無法註冊 /${command.name}`, error.code ?? error.message));
   }
   void registerLeaderboardPreview().catch(error =>
-    console.error('無法註冊 /test-leaderboard', error.code ?? error.message));
+    console.error('無法註冊預覽指令', error.code ?? error.message));
   void ready.application.commands.fetch()
     .then(commands => Promise.all(
-      commands.filter(command => ['report', 'progress', 'join', 'daily-remove'].includes(command.name)).map(command => command.delete()),
+      commands.filter(command => ['report', 'progress', 'join', 'daily-remove', 'test-reminder'].includes(command.name)).map(command => command.delete()),
     ))
     .catch(error => console.error('無法移除已停用的指令', error.code ?? error.message));
 });

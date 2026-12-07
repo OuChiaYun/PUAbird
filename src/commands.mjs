@@ -29,9 +29,12 @@ export const checkinCommands = [
     .addStringOption(option => option.setName('date').setDescription('日期 YYYYMMDD，例如 20261207。預設今天（台灣時間）')
       .setMinLength(8).setMaxLength(8)),
   new SlashCommandBuilder().setName('leaderboard').setDescription('所有人都能用：私下查看今天每個人的完成數排名、完成事項和待辦'),
+  // The two previews are for admins only: Discord hides them from members without Manage Threads.
   new SlashCommandBuilder().setName('test-leaderboard').setDescription('管理員：私下預覽今晚自動公開發布、附 Summary 的晚間榜單')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageThreads)
     .addBooleanOption(option => option.setName('sample').setDescription('用兩位虛構成員測試')),
-  new SlashCommandBuilder().setName('test-reminder').setDescription('私下預覽下一次早上 11:00 會發的待辦提醒'),
+  new SlashCommandBuilder().setName('test-reminder').setDescription('管理員：私下預覽下一次早上 11:00 會發的待辦提醒')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageThreads),
   new SlashCommandBuilder().setName('budget').setDescription('查詢本串還剩幾則 @情勒鳥 聊天額度'),
   new SlashCommandBuilder().setName('bird-settings').setDescription('設定本串每日榜單時間')
     .addStringOption(option => option.setName('time').setDescription('台灣時間 HH:MM，例如 22:00')
@@ -77,7 +80,7 @@ export async function handleCheckinCommand(interaction, checkins, day, birdReply
       '- 也可以直接 `@情勒鳥 記錄`、`@情勒鳥 幫我新增待辦 寫報告`，鳥會幫你執行最接近的指令，不扣額度。',
       '- `/bird-settings time:` 設定每日榜單時間（管理員）。',
       '- `/test-leaderboard` 私下預覽今晚會公開發布、附 Summary 的晚間榜單（管理員）。',
-      '- `/test-reminder` 私下預覽下一次早上 11:00 會發的待辦提醒和 Note。',
+      '- `/test-reminder` 私下預覽下一次早上 11:00 會發的待辦提醒和 Note（管理員）。',
       '',
       `台灣時間每天 ${morningGoalTime} 公布並 @ 所有人還沒完成的待辦，**${checkins.leaderboardTime()}** 發布晚間榜單和剩餘待辦。`,
     ].join('\n'));
