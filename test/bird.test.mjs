@@ -293,12 +293,12 @@ test('沒有當事人樣本時也會依 thread 內容現寫，模型故障會回
   await assert.rejects(broken('點名', { samples: [], thread }), /offline/);
 });
 
-test('每日回報接話的口氣依權重抽：多數情勒，偶爾反問或嗆', () => {
+test('每日回報接話的口氣依權重抽：多數不爽地誇，其次情勒，偶爾反問或嗆', () => {
   const total = dailyMoods.reduce((sum, { weight }) => sum + weight, 0);
   const counts = {};
   for (let roll = 0; roll < total; roll++) {
     const mood = pickDailyMood(() => roll);
     counts[mood] = (counts[mood] ?? 0) + 1;
   }
-  assert.deepEqual(counts, { 情勒: 6, 反問: 2, 嗆: 2 });
+  assert.deepEqual(counts, { 不爽地誇: 6, 情勒: 2, 反問: 1, 嗆: 1 });
 });
