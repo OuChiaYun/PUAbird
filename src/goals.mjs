@@ -46,7 +46,9 @@ export function goalBoard(rows, heading, now) {
 export async function buildMorningBoard(goals, bird, now, recentNotes = [], heading = '早安，大家今天的待辦') {
   const pages = goalBoard(goals, heading, now);
   const note = await bird('早晨待辦 Note', {
-    goals: goals.map(goal => ({ title: goal.title, overdue: goal.due <= now })),
+    // Counts only: the Note is about having goals, not about what they say.
+    open: goals.length,
+    overdue: goals.filter(goal => goal.due <= now).length,
     recentNotes,
   }).catch(() => null);
   const section = `**Note**\n${note || morningNoteFallback()}`;
