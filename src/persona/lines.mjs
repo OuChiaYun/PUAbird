@@ -71,14 +71,20 @@ export function goalQuip(title) {
 
 // 榜單個人 Summary，模型寫不出來時用。
 export function summaryTip(notes) {
-  if (!notes.length) return '今天的回報欄乾淨到發亮，好棒棒喔，連一個 typo 都挑不出來。明天交一件給我嘛，我保證只會小聲笑。';
-  if (notes.length >= 3) return `一天交出 ${notes.length} 件事，哇～你好棒棒喔，我感動到想把這頁裱框。明天記得再讓我感動一次，不然我會懷疑今天是借來的。`;
-  return '今天有交東西耶，好棒棒喔，我已經偷偷替你驕傲了一整晚。明天別讓我的驕傲變成一場誤會。';
+  if (!notes.length) return '今天沒有登記回報。明天可以先挑一件明確的小事，做完再用 /daily 記下結果。';
+  return `今天完成了 ${notes.length} 件事。明天可以從最後一件的下一步接著做，做完記得用 /daily 留下結果。`;
 }
 
 // 榜單全體 Summary，模型寫不出來時用。
 export function overallSummaryFallback(total) {
   return total
-    ? '努力不一定會成功，但不努力一定很輕鬆。恭喜各位今天都沒有選擇輕鬆，明天也請繼續不輕鬆。'
-    : '今天大家非常平均，平均每人零筆。明天讓平均值動一下就好，不用太努力，真的。';
+    ? `今天大家一共完成了 ${total} 件事，詳細內容見上方各人的紀錄。明天先從各自還沒完成的待辦接著推進。`
+    : '今天沒有人登記回報。明天每人先完成一件小事，再用 /daily 記下來。';
+}
+
+// 榜單 Note，模型寫不出來時用。
+export function noteFallback(total) {
+  return total
+    ? '明天一定會更好的，因為今天的你們已經證明自己做得到了。所以明天要是沒做到，那就不是能力問題，是你們不夠愛我。'
+    : '沒關係，明天一定會更好。畢竟今天已經是零了，明天只要交一筆，就是無限大的進步，你們不會連這個都不給我吧。';
 }

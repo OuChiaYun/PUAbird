@@ -241,7 +241,7 @@ async function publishLeaderboard(channelId, thread, day) {
     if (!run) {
       const date = new Date(day + 8 * 3_600_000).toISOString().slice(0, 10);
       const pages = await buildDailyLeaderboard(state.checkins.leaderboardRows(day),
-        (task, context) => generateReply(state, task, context), `${date} 完成榜單`);
+        (task, context) => generateReply(state, task, context), `${date} 完成榜單`, state.checkins.goals.list());
       pages.push(...goalBoard(state.checkins.goals.list(), '今晚還沒完成的待辦', Date.now()));
       posts.save(key, pages);
       run = posts.get(key);
@@ -381,7 +381,8 @@ async function handleInteraction(interaction) {
       ] : thread.state.checkins.leaderboardRows(day);
       const pages = await buildDailyLeaderboard(rows,
         (task, context) => generateReply(thread.state, task, context),
-        `晚間榜單預覽（只有你看得到，正式版 ${thread.state.checkins.leaderboardTime()} 公開發布）`);
+        `晚間榜單預覽（只有你看得到，正式版 ${thread.state.checkins.leaderboardTime()} 公開發布）`,
+        sample ? [{ title: '把 CSV 匯出寫完' }] : thread.state.checkins.goals.list());
       if (!sample) {
         pages.push(...goalBoard(thread.state.checkins.goals.list(), '今晚還沒完成的待辦', Date.now()));
       }

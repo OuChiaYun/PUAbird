@@ -1,7 +1,7 @@
 // The evening leaderboard: when it is due and how its pages are laid out.
 import { escapeMarkdown } from 'discord.js';
 import { formatId } from './ids.mjs';
-import { overallSummaryFallback, summaryTip } from './persona/lines.mjs';
+import { noteFallback, overallSummaryFallback, summaryTip } from './persona/lines.mjs';
 
 export function preview(value, length) {
   return escapeMarkdown(value.replace(/\s+/g, ' ').slice(0, length));
@@ -14,7 +14,8 @@ export function scheduledLeaderboardDay(now, today, time) {
   return now - (scheduled + day - today) < 3_600_000 ? day : null;
 }
 
-export async function buildDailyLeaderboard(rows, bird, heading = '今天完成了什麼') {
+// goals are the open goals ({ title }), which the closing Note may touch on.
+export async function buildDailyLeaderboard(rows, bird, heading = '今天完成了什麼', goals = []) {
   const groups = new Map();
   for (const row of rows) {
     if (!groups.has(row.owner)) groups.set(row.owner, []);
@@ -55,5 +56,10 @@ export async function buildDailyLeaderboard(rows, bird, heading = '今天完成�
     summaries: summaries.map(member => ({ records: member.records, summary: member.summary })),
   }).catch(() => null) : null;
   append(`\n**全體 Summary**\n${overall || overallSummaryFallback(total)}`);
+  const note = await bird('榜單 Note', {
+    records: summaries.flatMap(member => member.records),
+    goals: goals.map(goal => goal.title),
+  }).catch(() => null);
+  append(`\n**Note**\n${note || noteFallback(total)}`);
   return pages;
 }
