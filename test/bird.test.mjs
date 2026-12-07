@@ -9,6 +9,7 @@ import { chatWindow, roastRequest, samplesByAuthor, selectMembers, threadContext
 import { openCodexBudget } from '../src/db/budget.mjs';
 import { openState } from '../src/db/index.mjs';
 import { createGitHub } from '../src/github.mjs';
+import { createIssueDesk } from '../src/issues.mjs';
 import { instructions as instructionsPrompt } from '../src/persona/index.mjs';
 import { BUDGETED_TASK, createBird, generateWithBudget, parseMentionReply } from '../src/model/bird.mjs';
 import { codexLimitSnapshot, createCodexLimitsReader } from '../src/model/codex.mjs';
@@ -326,10 +327,54 @@ test('GitHub：沒有 token 就不啟用，有 token 時用它查出自己的帳
   let seen;
   const github = createGitHub('ghp_test', async (url, options) => {
     seen = { url, auth: options.headers.Authorization };
-    return { ok: true, json: async () => ({ login: 'PUAbird-bot' }) };
+    return { ok: true, json: async () => ({ login: 'puabird-test' }) };
   });
-  assert.equal(await github.login(), 'PUAbird-bot');
+  assert.equal(await github.login(), 'puabird-test');
   assert.deepEqual(seen, { url: 'https://api.github.com/user', auth: 'Bearer ghp_test' });
   const broken = createGitHub('bad', async () => ({ ok: false, status: 401 }));
   await assert.rejects(broken.login(), /401/);
+});
+
+test('開 issue：先預覽，只有提出的人能按，建立後回傳網址，每人每天最多 3 則', async () => {
+  const created = [];
+  const github = {
+    createIssue: async (repo, title, body) => {
+      created.push({ repo, title, body });
+      return `https://github.com/${repo}/issues/${created.length}`;
+    },
+  };
+  let time = 1_000;
+  const desk = createIssueDesk({ github, repo: 'owner/repo', today: () => 0, now: () => time });
+  assert.equal(desk.enabled, true);
+  const { key, message } = desk.propose('111', '測試 issue', '第一行\n第二行');
+  assert.match(message.content, /owner\/repo/);
+  assert.match(message.content, /> 第一行\n> 第二行/);
+  assert.deepEqual(message.components[0].toJSON().components.map(button => button.custom_id),
+    [`bird:issue:create:${key}`, `bird:issue:cancel:${key}`]);
+  assert.match((await desk.press(key, 'create', '222')).error, /只有提出/);
+  assert.deepEqual(await desk.press(key, 'create', '111'),
+    { url: 'https://github.com/owner/repo/issues/1', title: '測試 issue' });
+  assert.match(created[0].body, /^第一行\n第二行\n\n---\n從 Discord 透過 PUAbird 建立。$/);
+  assert.match((await desk.press(key, 'create', '111')).error, /過期或處理過/);
+  const cancelled = desk.propose('111', '不要了');
+  assert.deepEqual(await desk.press(cancelled.key, 'cancel', '111'), { cancelled: true });
+  const late = desk.propose('111', '太晚');
+  time += 11 * 60_000;
+  assert.match((await desk.press(late.key, 'create', '111')).error, /過期/);
+  for (const title of ['二', '三']) {
+    const proposal = desk.propose('111', title);
+    await desk.press(proposal.key, 'create', '111');
+  }
+  assert.match(desk.propose('111', '第四則').error, /3 則/);
+  assert.equal(createIssueDesk({ github: null, repo: 'owner/repo', today: () => 0 }).enabled, false);
+});
+
+test('GitHub：用 token 對指定 repo 開 issue', async () => {
+  let seen;
+  const github = createGitHub('ghp_test', async (url, options) => {
+    seen = { url, method: options.method, body: JSON.parse(options.body) };
+    return { ok: true, json: async () => ({ html_url: 'https://github.com/o/r/issues/7' }) };
+  });
+  assert.equal(await github.createIssue('o/r', '標題', '內容'), 'https://github.com/o/r/issues/7');
+  assert.deepEqual(seen, { url: 'https://api.github.com/repos/o/r/issues', method: 'POST', body: { title: '標題', body: '內容' } });
 });
