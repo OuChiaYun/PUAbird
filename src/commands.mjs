@@ -30,7 +30,7 @@ export const checkinCommands = [
   new SlashCommandBuilder().setName('my-summary').setDescription('私下查看自己的待辦與每日回報')
     .addStringOption(option => option.setName('date').setDescription('日期 YYYYMMDD，例如 20261207。預設今天（台灣時間）')
       .setMinLength(8).setMaxLength(8)),
-  new SlashCommandBuilder().setName('leaderboard').setDescription('私下查看今天大家的完成紀錄和目前的待辦'),
+  new SlashCommandBuilder().setName('leaderboard').setDescription('私下查看今日完成排行榜，以及每個人的待辦'),
   new SlashCommandBuilder().setName('test-leaderboard').setDescription('私下預覽每天自動發布的榜單')
     .addBooleanOption(option => option.setName('sample').setDescription('用兩位虛構成員測試')),
   new SlashCommandBuilder().setName('budget').setDescription('查詢本串還剩幾則 @情勒鳥 聊天額度'),
@@ -72,7 +72,7 @@ export async function handleCheckinCommand(interaction, checkins, day, birdReply
       '- `/goal done id:` 把待辦標記完成，會公開成一筆每日進度。也可以用 `/daily goal:` 附上待辦 ID。',
       '- `/leave` 退出每日回報。要恢復參與，用 `/daily` 並把 `rejoin` 設為 True。',
       '- `/remove id:` 移除自己的待辦或每日回報。',
-      '- `/leaderboard` 私下查看今天大家的完成紀錄和待辦。',
+      '- `/leaderboard` 私下查看今日完成排行榜，依完成筆數排名，附上每人的待辦。',
       '- `/my-summary` 私下看自己的待辦與完成清單，可選填完成回報的日期。',
       '- `/budget` 查剩餘的 @ 鳥聊天額度。只有 @ 鳥聊天會扣額度。',
       '- 也可以直接 `@情勒鳥 記錄`、`@情勒鳥 幫我新增待辦 寫報告`，鳥會幫你執行最接近的指令，不扣額度。',
@@ -155,23 +155,14 @@ export async function handleCheckinCommand(interaction, checkins, day, birdReply
     const rows = checkins.completions(selectedDay, personal ? user.id : null);
     if (!personal && !rows.length) return respond('這個討論串今天還沒有完成紀錄。');
     const { total, pending_total: pendingTotal } = rows[0] ?? { total: 0, pending_total: 0 };
-    const heading = personal ? `我${date ?? '今天'}完成了什麼` : '今日完成紀錄與待辦';
+    const heading = personal ? `我${date ?? '今天'}完成了什麼` : '今日完成排行榜';
     const counts = personal ? `共 ${total} 筆` : `完成 ${total} 筆、待辦 ${pendingTotal} 件`;
     const lines = [`**${heading}（台灣時間）｜${counts}**`];
     if (!rows.length) lines.push('沒有完成紀錄。');
-    let owner;
-    for (const row of rows) {
-      if (!personal && owner !== row.owner) {
-        owner = row.owner;
-        lines.push('', `**<@${owner}>**`);
-      }
-      if (row.kind === 'goal') {
-        lines.push(`- **待辦** ${goalDue({ id: row.record_id, title: row.note, due: row.due }, interaction.createdTimestamp)}`);
-      } else if (row.note === null) {
-        lines.push('- 今天沒有回報（0 筆）。');
-      } else {
-        lines.push(`- ${personal ? '' : '**完成** '}#${formatId(row.record_id)} ${preview(row.note, 96)}`);
-      }
+    if (personal) {
+      for (const row of rows) lines.push(`- #${formatId(row.record_id)} ${preview(row.note, 96)}`);
+    } else {
+      lines.push(...rankingLines(rows, interaction.createdTimestamp));
     }
     const pendingGoals = personal ? checkins.goals.forOwner(user.id) : [];
     if (personal) {
@@ -202,6 +193,34 @@ export async function handleCheckinCommand(interaction, checkins, day, birdReply
     checkins.setLeaderboardTime(time);
     return respond(`本串每日榜單將在台灣時間 **${time}** 發布。`);
   }
+}
+
+// /leaderboard: members ranked by how many things they finished today, most first, each with
+// what they finished and what is still open. Members with the same count share a rank.
+function rankingLines(rows, now) {
+  const members = new Map();
+  for (const row of rows) {
+    const member = members.get(row.owner) ?? { owner: row.owner, done: [], goals: [] };
+    members.set(row.owner, member);
+    if (row.kind === 'goal') member.goals.push(row);
+    else if (row.note !== null) member.done.push(row);
+  }
+  const ranked = [...members.values()]
+    .sort((a, b) => b.done.length - a.done.length || b.goals.length - a.goals.length || a.owner.localeCompare(b.owner));
+  const lines = [];
+  let rank = 0;
+  ranked.forEach((member, index) => {
+    if (!index || member.done.length < ranked[index - 1].done.length) rank = index + 1;
+    lines.push('', `**第 ${rank} 名｜<@${member.owner}>｜完成 ${member.done.length} 筆**`, '完成：');
+    lines.push(...member.done.length
+      ? member.done.map(row => `- #${formatId(row.record_id)} ${preview(row.note, 96)}`)
+      : ['- 今天還沒有完成紀錄']);
+    lines.push('待辦：');
+    lines.push(...member.goals.length
+      ? member.goals.map(row => `- ${goalDue({ id: row.record_id, title: row.note, due: row.due }, now)}`)
+      : ['- 沒有待辦']);
+  });
+  return lines;
 }
 
 export function canManageLeaderboard(interaction) {
