@@ -46,7 +46,7 @@ export function checkinQuip(note) {
   }
   if (/(?:修(?:了|好|完)|解掉).{0,16}(?:\bbugs?\b|錯誤)/i.test(note)) {
     if (/登入|\blogin\b/i.test(note)) return '登入頁今天工作量比我還多欸';
-    return 'Bug 有修掉就好，先讓我高興一下，別急著說還有下一批';
+    return '可惡，Bug 真的被你修掉了。好啦你很厲害，下一批出現時我第一個想到你喔。';
   }
   if (/(?:等|待).{0,12}(?:review|審查)/i.test(note)) {
     return '開完 PR 了喔，現在換 reviewer 的進度要被追了';
@@ -54,7 +54,7 @@ export function checkinQuip(note) {
   if (/(?:跑|測).{0,16}(?:測試|\btests?\b)/i.test(note)) {
     return '測試有跑過，這下可以比較大聲說「我這邊可以」了';
   }
-  return '你都做到這裡了，明天要是停下來，我會覺得今天的感動都是假的。';
+  return '好啦好啦，這次算你厲害，我承認。明天再來一筆，我就勉強把你寫進我心中的榜單。';
 }
 
 // 新增待辦接話，模型寫不出來時用。
