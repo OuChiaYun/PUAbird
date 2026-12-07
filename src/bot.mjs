@@ -17,7 +17,6 @@ import { commandContext, looksLikeCommand, messageInteraction, ruleCommand, slas
 import { buildDailyLeaderboard, scheduledLeaderboardDay } from './leaderboard.mjs';
 import { BUDGETED_TASK, createBird, generateWithBudget, parseMentionReply } from './model/bird.mjs';
 import { createCodexLimitsReader, createCodexRunner } from './model/codex.mjs';
-import { pickAngle } from './persona/angles.mjs';
 import { selfDescription } from './persona/character.mjs';
 import { blockedNotice, codexNotice, goalReminderFallback } from './persona/lines.mjs';
 import { DAY, roundAt, taipeiDayAt } from './time.mjs';
@@ -323,11 +322,11 @@ function budgetText(state, now) {
 
 // Runs a daily-report or goal command; PUAbird's reply under a post never counts toward the budget.
 // The reply is about that one post only, so the model gets no chat history or past records. A
-// random angle and the latest replies keep it from repeating the same sentence pattern.
+// latest replies keep it from repeating itself.
 function runCheckinCommand(thread, interaction, day) {
   return handleCheckinCommand(interaction, thread.state.checkins, day, async (task, input) => {
     const line = await generateReply(thread.state, task,
-      { ...input, angle: pickAngle(), recentReplies: thread.recentQuips });
+      { ...input, recentReplies: thread.recentQuips });
     if (line) thread.recentQuips = [line, ...thread.recentQuips].slice(0, 8);
     return line;
   });

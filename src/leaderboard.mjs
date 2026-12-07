@@ -1,7 +1,6 @@
 // The evening leaderboard: when it is due and how its pages are laid out.
 import { escapeMarkdown } from 'discord.js';
 import { formatId } from './ids.mjs';
-import { pickAngle } from './persona/angles.mjs';
 import { overallSummaryFallback, summaryTip } from './persona/lines.mjs';
 
 export function preview(value, length) {
@@ -29,7 +28,7 @@ export async function buildDailyLeaderboard(rows, bird, heading = '今天完成�
     const batch = members.slice(index, index + 4);
     summaries.push(...await Promise.all(batch.map(async ([owner, entries]) => {
       const records = [...new Set(entries.map(entry => entry.note.replace(/\s+/g, ' ').trim()))];
-      const line = await bird('榜單成員總結', { records, angle: pickAngle() }).catch(() => null);
+      const line = await bird('榜單成員總結', { records }).catch(() => null);
       const label = /^\d{17,20}$/.test(owner) ? `<@${owner}>` : escapeMarkdown(owner);
       return { label, entries, records, summary: line || summaryTip(records) };
     })));
