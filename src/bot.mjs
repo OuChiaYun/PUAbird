@@ -14,7 +14,7 @@ import { openState } from './db/index.mjs';
 import { LIMIT } from './db/rollcall.mjs';
 import { goalBoard, morningGoalTime } from './goals.mjs';
 import { commandContext, looksLikeCommand, messageInteraction, ruleCommand, slashCommand } from './intent.mjs';
-import { buildDailyLeaderboard, scheduledLeaderboardDay } from './leaderboard.mjs';
+import { buildDailyLeaderboard, noteOf, scheduledLeaderboardDay } from './leaderboard.mjs';
 import { BUDGETED_TASK, createBird, generateWithBudget, parseMentionReply } from './model/bird.mjs';
 import { createCodexLimitsReader, createCodexRunner } from './model/codex.mjs';
 import { selfDescription } from './persona/character.mjs';
@@ -241,7 +241,8 @@ async function publishLeaderboard(channelId, thread, day) {
     if (!run) {
       const date = new Date(day + 8 * 3_600_000).toISOString().slice(0, 10);
       const pages = await buildDailyLeaderboard(state.checkins.leaderboardRows(day),
-        (task, context) => generateReply(state, task, context), `${date} 完成榜單`, state.checkins.goals.list());
+        (task, context) => generateReply(state, task, context), `${date} 完成榜單`, state.checkins.goals.list(),
+        recentNotes(state));
       pages.push(...goalBoard(state.checkins.goals.list(), '今晚還沒完成的待辦', Date.now()));
       posts.save(key, pages);
       run = posts.get(key);
@@ -259,6 +260,11 @@ async function publishLeaderboard(channelId, thread, day) {
   } finally {
     thread.running = false;
   }
+}
+
+// The Notes of the last week of evening boards.
+function recentNotes(state) {
+  return state.checkins.posts.latest('leaderboard', 7).map(noteOf).filter(Boolean);
 }
 
 // Every day at 11:00 Taipei time, posts everyone's open goals and mentions their owners.
@@ -365,7 +371,7 @@ async function handleInteraction(interaction) {
       const pages = await buildDailyLeaderboard(rows,
         (task, context) => generateReply(thread.state, task, context),
         `晚間榜單預覽（只有你看得到，正式版 ${thread.state.checkins.leaderboardTime()} 公開發布）`,
-        sample ? [{ title: '把 CSV 匯出寫完' }] : thread.state.checkins.goals.list());
+        sample ? [{ title: '把 CSV 匯出寫完' }] : thread.state.checkins.goals.list(), recentNotes(thread.state));
       if (!sample) {
         pages.push(...goalBoard(thread.state.checkins.goals.list(), '今晚還沒完成的待辦', Date.now()));
       }

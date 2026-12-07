@@ -4,6 +4,11 @@ import { formatId } from './ids.mjs';
 import { splitMessage, packMessages } from './messages.mjs';
 import { noteFallback, summaryTip } from './persona/lines.mjs';
 
+// The Note at the end of a stored leaderboard, or null.
+export function noteOf(pages) {
+  return /\*\*Note\*\*\n([\s\S]+)$/.exec(pages.at(-1) ?? '')?.[1] ?? null;
+}
+
 export function preview(value, length) {
   return escapeMarkdown(value.replace(/\s+/g, ' ').slice(0, length));
 }
@@ -15,8 +20,9 @@ export function scheduledLeaderboardDay(now, today, time) {
   return now - (scheduled + day - today) < 3_600_000 ? day : null;
 }
 
-// goals are the open goals ({ title }), which the closing Note may touch on.
-export async function buildDailyLeaderboard(rows, bird, heading = '今天完成了什麼', goals = []) {
+// goals are the open goals ({ title }), which the closing Note may touch on; recentNotes are the
+// Notes of the last few boards, so tonight's does not repeat them.
+export async function buildDailyLeaderboard(rows, bird, heading = '今天完成了什麼', goals = [], recentNotes = []) {
   const groups = new Map();
   for (const row of rows) {
     if (!groups.has(row.owner)) groups.set(row.owner, []);
@@ -50,8 +56,9 @@ export async function buildDailyLeaderboard(rows, bird, heading = '今天完成�
   const note = await bird('榜單 Note', {
     records: summaries.flatMap(member => member.records),
     goals: goals.map(goal => goal.title),
+    recentNotes,
   }).catch(() => null);
-  sections.push(`**Note**\n${note || noteFallback(total)}`);
+  sections.push(`**Note**\n${note || noteFallback()}`);
   // The ranking is its own message; everyone's items and the Note follow in as many as needed.
   const ranking = [`**${heading}｜${total} 筆回報**`, ...summaries.map(member => member.title)].join('\n');
   return [...splitMessage(ranking), ...packMessages(sections)];

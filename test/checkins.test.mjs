@@ -7,7 +7,8 @@ import { openCheckins } from '../src/db/checkins.mjs';
 import { openState } from '../src/db/index.mjs';
 import { goalBoard, goalDeadline, morningGoalTime } from '../src/goals.mjs';
 import { formatId, parseId } from '../src/ids.mjs';
-import { buildDailyLeaderboard, scheduledLeaderboardDay } from '../src/leaderboard.mjs';
+import { buildDailyLeaderboard, noteOf, scheduledLeaderboardDay } from '../src/leaderboard.mjs';
+import { noteFallback } from '../src/persona/lines.mjs';
 import { DAY, taipeiDayAt } from '../src/time.mjs';
 
 const day = taipeiDayAt(Date.parse('2026-12-07T21:00:00+08:00'));
@@ -265,10 +266,30 @@ test('重複回報照樣列出，個人總結不重複餵給模型，模型失�
     }
     return null;
   });
-  assert.deepEqual(pages, [
-    '**今天完成了什麼｜2 筆回報**\n第 1 名｜阿巴｜2 筆',
-    `**第 1 名｜阿巴｜2 筆**\n- ${note}\n- ${note}\n**Summary**：今天完成了 1 件事。明天可以從最後一件的下一步接著做，做完記得用 /daily 留下結果。\n\n**Note**\n明天一定會更好的，因為今天的你們已經證明自己做得到了。所以明天要是沒做到，那就不是能力問題，是你們不夠愛我。`,
-  ]);
+  assert.equal(pages.length, 2);
+  assert.equal(pages[0], '**今天完成了什麼｜2 筆回報**\n第 1 名｜阿巴｜2 筆');
+  assert.ok(pages[1].startsWith(`**第 1 名｜阿巴｜2 筆**\n- ${note}\n- ${note}\n**Summary**：今天完成了 1 件事。明天可以從最後一件的下一步接著做，做完記得用 /daily 留下結果。\n\n**Note**\n`));
+  const fallbackNotes = new Set(Array.from({ length: 20 }, (_, index) => noteFallback(() => index % 6)));
+  assert.ok(fallbackNotes.has(noteOf(pages)));
+  assert.equal(fallbackNotes.size, 6);
+  assert.ok([...fallbackNotes].every(line => !line.includes('明天')));
+});
+
+test('Note 會拿到前幾晚的 Note，避免重複', async t => {
+  const state = openState(':memory:');
+  t.after(() => state.close());
+  const { posts } = state.checkins;
+  posts.save(`leaderboard:${day - 2 * DAY}`, ['排名', '細節\n\n**Note**\n前天的毒雞湯']);
+  posts.save(`leaderboard:${day - DAY}`, ['排名', '細節\n\n**Note**\n昨天的毒雞湯']);
+  posts.save(`morning:${day}`, ['早安']);
+  const recent = posts.latest('leaderboard', 7).map(noteOf);
+  assert.deepEqual(recent, ['昨天的毒雞湯', '前天的毒雞湯']);
+  let seen;
+  await buildDailyLeaderboard([{ owner: '阿巴', note: '寫測試' }], async (task, context) => {
+    if (task === '榜單 Note') seen = context.recentNotes;
+    return '一句話';
+  }, '今天完成了什麼', [], recent);
+  assert.deepEqual(seen, ['昨天的毒雞湯', '前天的毒雞湯']);
 });
 
 test('個人總結僅限本人，支援日期和長清單，且只能移除自己的回報', async t => {

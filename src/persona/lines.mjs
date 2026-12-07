@@ -1,6 +1,8 @@
 // Fixed lines PUAbird says without the model: fallbacks when the model fails or the Codex
 // account is out of quota, and the notices about the @ chat budget.
 
+import { randomInt } from 'node:crypto';
+
 // 聊天額度用完、恢復，以及 Codex 帳號額度用完時的通知。
 
 // Chat budget used up: only @ chat stops, everything else keeps running.
@@ -73,8 +75,15 @@ export function summaryTip(notes) {
 }
 
 // 榜單 Note，模型寫不出來時用。
-export function noteFallback(total) {
-  return total
-    ? '明天一定會更好的，因為今天的你們已經證明自己做得到了。所以明天要是沒做到，那就不是能力問題，是你們不夠愛我。'
-    : '沒關係，明天一定會更好。畢竟今天已經是零了，明天只要交一筆，就是無限大的進步，你們不會連這個都不給我吧。';
+const noteLines = [
+  '只要肯努力，沒有 bug 修不好。修不好的那些，通常是需求。',
+  '成功的人都在凌晨四點起床，所以他們很早就累了。',
+  '別擔心進度落後，因為照這個速度，你也追不上。',
+  '每一個 deadline 都是成長的機會，主要是成長你說謊的能力。',
+  '努力不一定會被看見，但偷懶一定會被 git blame 看見。',
+  '人生沒有白走的路，每一步都算數，只是大部分算在技術債上。',
+];
+
+export function noteFallback(random = randomInt) {
+  return noteLines[random(noteLines.length)];
 }
