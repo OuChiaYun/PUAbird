@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { chatWindow, roastRequest, samplesByAuthor, selectMembers, threadContext } from '../src/chat.mjs';
 import { openCodexBudget } from '../src/db/budget.mjs';
 import { openState } from '../src/db/index.mjs';
+import { instructions as instructionsPrompt } from '../src/persona/index.mjs';
 import { BUDGETED_TASK, createBird, generateWithBudget, parseMentionReply } from '../src/model/bird.mjs';
 import { codexLimitSnapshot, createCodexLimitsReader } from '../src/model/codex.mjs';
 import { codexNotice } from '../src/persona/lines.mjs';
@@ -302,3 +303,19 @@ test('每日回報接話的口氣依權重抽：多數不爽地誇，其次情�
   }
   assert.deepEqual(counts, { 不爽地誇: 6, 情勒: 2, 反問: 1, 嗆: 1 });
 });
+
+test('回覆用了禁用詞就重寫一次，重寫還是有就交給備用句', async () => {
+  const prompts = [];
+  const answers = ['你今天真的做順了', '你今天真的很會'];
+  const bird = createBird({ backend: 'codex', runCodex: async prompt => { prompts.push(prompt); return answers.shift(); } });
+  assert.equal(await bird('每日回報接話', { note: '修好登入' }), '你今天真的很會');
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /上一版回覆用了不能用的詞：順了/);
+  const stubborn = createBird({ backend: 'codex', runCodex: async () => '嘖，又對齊了' });
+  await assert.rejects(stubborn('每日回報接話', { note: '修好登入' }), /禁用詞：對齊、嘖/);
+  assert.match(instructionsText(), /「跟上」「對齊」「順了」「收掉」/);
+});
+
+function instructionsText() {
+  return instructionsPrompt;
+}

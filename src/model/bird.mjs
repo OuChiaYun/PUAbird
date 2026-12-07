@@ -2,6 +2,7 @@
 import { MESSAGE_LIMIT } from '../db/budget.mjs';
 import { commandInstructions, parseCommand } from '../intent.mjs';
 import { instructions } from '../persona/index.mjs';
+import { bannedIn } from '../persona/words.mjs';
 import { taipeiDayAt } from '../time.mjs';
 
 // Only chat where a member @-mentions the bird counts toward MESSAGE_LIMIT. Daily replies,
@@ -33,8 +34,19 @@ export function createBird({ backend, key, model, request = fetch, runCodex }) {
     return result.output?.flatMap(item => item.content ?? [])
       .filter(item => item.type === 'output_text').map(item => item.text).join('').trim();
   };
-  const bird = async (task, context) => cleanLine(task,
-    await run(instructions, JSON.stringify({ task, ...context }), task === '被標註聊天' ? 850 : 400));
+  // A line with a banned word gets one rewrite. If the rewrite still has one, the caller's
+  // fixed fallback line is used instead; chat answers keep the rewrite.
+  const bird = async (task, context) => {
+    const input = JSON.stringify({ task, ...context });
+    const maxTokens = task === BUDGETED_TASK ? 850 : 400;
+    const line = cleanLine(task, await run(instructions, input, maxTokens));
+    const banned = line && !/^ANSWER\s/.test(line) ? bannedIn(line) : [];
+    if (!banned.length) return line;
+    const retry = cleanLine(task, await run(`${instructions}
+上一版回覆用了不能用的詞：${banned.join('、')}。整句重寫，換一個說法，不要用這些詞，也不要換成同類的職場腔或 AI 腔。`, input, maxTokens));
+    if (retry && bannedIn(retry).length && task !== BUDGETED_TASK) throw new Error(`模型一直用禁用詞：${bannedIn(retry).join('、')}`);
+    return retry;
+  };
   bird.command = async context => parseCommand(await run(commandInstructions, JSON.stringify(context), 200));
   return bird;
 }
