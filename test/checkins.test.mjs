@@ -240,7 +240,7 @@ test('榜單逐筆按人列出回報，並附個人與全體 Summary', async () 
   assert.match(pages.at(-1), /全體 Summary\*\*\n明天八位都可以先寫一個可驗證的步驟。$/);
 });
 
-test('重複回報照樣列出，個人總結不重複餵給模型且備用建議依題目給提示', async () => {
+test('重複回報照樣列出，個人總結不重複餵給模型，模型失敗時改用反諷備用句', async () => {
   const note = '刷了 Largest Rectangle in Histogram';
   const [page] = await buildDailyLeaderboard([
     { owner: '阿巴', note }, { owner: '阿巴', note },
@@ -254,8 +254,8 @@ test('重複回報照樣列出，個人總結不重複餵給模型且備用建�
   });
   assert.match(page, /阿巴｜2 筆/);
   assert.equal(page.split(note).length - 1, 2);
-  assert.match(page, /monotonic stack.*新棧頂怎麼決定左邊界/);
-  assert.match(page, /明天大家先把手上那件事往前推一步.*cron job/);
+  assert.match(page, /\*\*Summary\*\*：今天有交東西耶，好棒棒喔/);
+  assert.match(page, /全體 Summary\*\*\n努力不一定會成功/);
 });
 
 test('個人總結僅限本人，支援日期和長清單，且只能移除自己的回報', async t => {

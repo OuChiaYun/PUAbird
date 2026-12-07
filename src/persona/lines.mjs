@@ -71,23 +71,14 @@ export function goalQuip(title) {
 
 // 榜單個人 Summary，模型寫不出來時用。
 export function summaryTip(notes) {
-  if (!notes.length) return '今天沒有回報。明天可以先挑一件明確的小事，做完再用 /daily 記下結果。';
-  const text = notes.join(' ');
-  if (/largest rectangle in histogram|柱狀圖.*最大矩形/i.test(text)) {
-    return '可以用 [2,1,2] 手推一次 monotonic stack，記下 pop 後的新棧頂怎麼決定左邊界。確認左右邊界都不計入寬度，下次遇到 off-by-one 就有一組測資能對照。';
-  }
-  if (/leetcode|刷題|解題/i.test(text)) {
-    return '可以記下解法依賴的 invariant，再挑一組會讓直覺解法失敗的測資。下次複習時，先用那組測資重建推理，再看原本的程式。';
-  }
-  if (/\b(?:pr|diff|review)\b/i.test(text)) {
-    return '可以在 PR 留下最值得再看的檔案，以及你想確認的行為。下一輪 review 就能直接檢查那個風險，不必重讀整份 diff。';
-  }
-  return '可以記下今天最難驗證的一步，以及下一次要用什麼結果判斷它是否通過。下次接手時，就有一個明確的起點。';
+  if (!notes.length) return '今天的回報欄乾淨到發亮，好棒棒喔，連一個 typo 都挑不出來。明天交一件給我嘛，我保證只會小聲笑。';
+  if (notes.length >= 3) return `一天交出 ${notes.length} 件事，哇～你好棒棒喔，我感動到想把這頁裱框。明天記得再讓我感動一次，不然我會懷疑今天是借來的。`;
+  return '今天有交東西耶，好棒棒喔，我已經偷偷替你驕傲了一整晚。明天別讓我的驕傲變成一場誤會。';
 }
 
 // 榜單全體 Summary，模型寫不出來時用。
 export function overallSummaryFallback(total) {
   return total
-    ? '明天大家先把手上那件事往前推一步，做完就把結果寫下來。如果卡住，就把你怎麼遇到那個問題的步驟貼出來。別整串都回「明天處理」，群裡沒有 cron job 會幫你做。'
-    : '各位明天先做完一件小事，再用 /daily 留一筆。別讓我打開榜單還要先 debug 為什麼是空的。';
+    ? '努力不一定會成功，但不努力一定很輕鬆。恭喜各位今天都沒有選擇輕鬆，明天也請繼續不輕鬆。'
+    : '今天大家非常平均，平均每人零筆。明天讓平均值動一下就好，不用太努力，真的。';
 }
