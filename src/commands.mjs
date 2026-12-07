@@ -153,34 +153,30 @@ export async function handleCheckinCommand(interaction, checkins, day, birdReply
     const date = dateInput?.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
     if (dateInput && (!/^\d{8}$/.test(dateInput) || !validDate(date))) return respond('請輸入有效日期（例如 20261207）。');
     const selectedDay = date ? Date.parse(`${date}T00:00:00+08:00`) : day;
-    let heading;
-    let counts;
-    let lines;
+    let messages;
     if (personal) {
       const done = checkins.completions(selectedDay, user.id);
       const goals = checkins.goals.forOwner(user.id);
-      heading = `我的進度｜${date ?? '今天'}（台灣時間）`;
-      counts = `完成 ${done.length} 筆、待辦 ${goals.length} 件`;
-      lines = [`**${heading}**`, '', ...memberLines(`**${counts}**`, done, goals, now)];
+      const lines = [`**我的進度｜${date ?? '今天'}（台灣時間）**`, '',
+        ...memberLines(`**完成 ${done.length} 筆、待辦 ${goals.length} 件**`, done, goals, now)];
       if (done.length || goals.length) lines.push('', '-# 移除紀錄時，用 /remove 並填入該筆的 ID。');
+      messages = splitMessage(lines.join('\n'));
     } else {
       const rows = checkins.completions(selectedDay);
       if (!rows.length) return respond('這個討論串還沒有人參加每日回報。用 /daily 回報第一筆就會加入。');
-      heading = '今日進度排行榜（台灣時間）';
-      counts = `${new Set(rows.map(row => row.owner)).size} 人`;
-      lines = [`**${heading}**`, ...rankingLines(rows, now),
-        '', `-# 只有你看得到。晚上 ${checkins.leaderboardTime()} 會在串裡公開發布附 Summary 的晚間榜單。`];
+      const ranked = rankMembers(rows);
+      // The ranking comes first on its own, then everyone's items in as many messages as needed.
+      const ranking = ['**今日進度排行榜（台灣時間）**', ...ranked.map(member => member.title),
+        '', `-# 每個人的完成事項和待辦在下面。只有你看得到；晚上 ${checkins.leaderboardTime()} 會在串裡公開發布附 Summary 的晚間榜單。`];
+      messages = [...splitMessage(ranking.join('\n')),
+        ...packMessages(ranked.map(member => memberLines(`**${member.title}**`, member.done, member.goals, now).join('\n')))];
     }
-    const content = lines.join('\n');
-    // Too long for one Discord message: the full list goes in an attachment.
-    if (content.length > 2000) {
-      return interaction.reply({
-        content: `${heading}｜${counts}。內容太長，完整清單在附件。`,
-        flags: MessageFlags.Ephemeral,
-        files: [{ attachment: Buffer.from(content, 'utf8'), name: `${commandName}.txt` }],
-      });
+    const [first, ...rest] = messages;
+    await respond(first);
+    for (const content of rest) {
+      await interaction.followUp({ content, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
     }
-    return respond(content);
+    return;
   }
   if (commandName === 'bird-settings') {
     if (!canManageLeaderboard(interaction)) {
@@ -205,9 +201,9 @@ function memberLines(title, done, goals, now) {
   ];
 }
 
-// /leaderboard: members ranked by how many things they finished today, most first. Members with
-// the same count share a rank.
-function rankingLines(rows, now) {
+// Members ranked by how many things they finished today, most first. Members with the same
+// count share a rank.
+function rankMembers(rows) {
   const members = new Map();
   for (const row of rows) {
     const member = members.get(row.owner) ?? { owner: row.owner, done: [], goals: [] };
@@ -218,11 +214,34 @@ function rankingLines(rows, now) {
   const ranked = [...members.values()]
     .sort((a, b) => b.done.length - a.done.length || b.goals.length - a.goals.length || a.owner.localeCompare(b.owner));
   let rank = 0;
-  return ranked.flatMap((member, index) => {
+  return ranked.map((member, index) => {
     if (!index || member.done.length < ranked[index - 1].done.length) rank = index + 1;
-    const title = `**第 ${rank} 名｜<@${member.owner}>｜完成 ${member.done.length} 筆、待辦 ${member.goals.length} 件**`;
-    return ['', ...memberLines(title, member.done, member.goals, now)];
+    return { ...member, title: `第 ${rank} 名｜<@${member.owner}>｜完成 ${member.done.length} 筆、待辦 ${member.goals.length} 件` };
   });
+}
+
+// Discord allows 2000 characters a message. Splits on line breaks; a single longer line is cut.
+export function splitMessage(text, limit = 2000) {
+  const messages = [''];
+  for (const line of text.split('\n').map(line => line.slice(0, limit))) {
+    const last = messages.at(-1);
+    if (last && last.length + 1 + line.length > limit) messages.push(line);
+    else messages[messages.length - 1] = last ? `${last}\n${line}` : line;
+  }
+  return messages;
+}
+
+// Puts whole sections together into as few messages as fit; a section only splits when it alone
+// is too long.
+export function packMessages(sections, limit = 2000) {
+  const messages = [];
+  for (const section of sections) {
+    for (const piece of splitMessage(section, limit)) {
+      if (messages.length && messages.at(-1).length + 2 + piece.length <= limit) messages[messages.length - 1] += `\n\n${piece}`;
+      else messages.push(piece);
+    }
+  }
+  return messages;
 }
 
 export function canManageLeaderboard(interaction) {

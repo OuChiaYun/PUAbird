@@ -33,7 +33,10 @@ test('待辦預設 22:00 截止、提前兩小時提醒，完成與移除後停�
   assert.match(pending.content, /^\*\*我的進度｜今天（台灣時間）\*\*\n\n\*\*完成 0 筆、待辦 1 件\*\*\n完成：\n- 今天還沒有完成紀錄\n\n待辦：\n- #00000001 補登入測試｜截止 2026-12-07 22:00\n/);
   const board = await invoke(checkins, 'leaderboard', '398');
   assert.equal(board.flags, MessageFlags.Ephemeral);
-  assert.match(board.content, /^\*\*今日進度排行榜（台灣時間）\*\*\n\n\*\*第 1 名｜<@111>｜完成 0 筆、待辦 1 件\*\*\n完成：\n- 今天還沒有完成紀錄\n\n待辦：\n- #00000001 補登入測試｜截止 2026-12-07 22:00\n\n-# 只有你看得到。晚上 22:00 會在串裡公開發布附 Summary 的晚間榜單。$/);
+  assert.deepEqual(messages(board), [
+    '**今日進度排行榜（台灣時間）**\n第 1 名｜<@111>｜完成 0 筆、待辦 1 件\n\n-# 每個人的完成事項和待辦在下面。只有你看得到；晚上 22:00 會在串裡公開發布附 Summary 的晚間榜單。',
+    '**第 1 名｜<@111>｜完成 0 筆、待辦 1 件**\n完成：\n- 今天還沒有完成紀錄\n\n待辦：\n- #00000001 補登入測試｜截止 2026-12-07 22:00',
+  ]);
   assert.doesNotMatch((await invoke(checkins, 'my-summary', '399', {}, other)).content, /補登入測試/);
   assert.equal(checkins.goals.list()[0].due, day + 22 * hour);
   assert.equal(goalDeadline(undefined, day, day + 23 * hour), null);
@@ -75,6 +78,11 @@ test('待辦預設 22:00 截止、提前兩小時提醒，完成與移除後停�
   assert.match(noted.content, /完成待辦 #00000006\*\*\n> 文件寫完還順便修了錯字\n-# ID 00000007$/);
 });
 
+// Every message a command sent, the reply first and then any follow-ups.
+function messages(result) {
+  return [result.content, ...result.followUps ?? []];
+}
+
 async function invoke(checkins, commandName, id, options = {}, user = owner, dailyReply) {
   let result;
   let deferred = false;
@@ -97,6 +105,10 @@ async function invoke(checkins, commandName, id, options = {}, user = owner, dai
       assert.equal(deferred, true);
       assert.equal(result, undefined);
       result = payload;
+    },
+    followUp: async payload => {
+      assert.equal(payload.flags, MessageFlags.Ephemeral);
+      result.followUps = [...result.followUps ?? [], payload.content];
     },
   }, checkins, day, dailyReply);
   return result;
@@ -128,8 +140,9 @@ test('公開回報和完成清單按人分組，同日多筆可以累計', async
   checkins.checkin(owner, day - 6 * DAY, '七日內', '10');
   checkins.checkin(owner, day - 7 * DAY, '七日外', '09');
   const board = await invoke(checkins, 'leaderboard', '16');
-  assert.match(board.content, /^\*\*今日進度排行榜（台灣時間）\*\*\n\n\*\*第 1 名｜<@111>｜完成 2 筆、待辦 0 件\*\*\n完成：\n- #00000001 今天做完10個待辦\n- #00000002 開 PR 等 review\n\n待辦：\n- 沒有待辦\n\n\*\*第 2 名｜<@222>｜完成 1 筆、待辦 0 件\*\*\n完成：\n- #00000003 已發版\n/);
-  assert.match(board.content, /第 3 名｜<@333>｜完成 0 筆、待辦 0 件\*\*\n完成：\n- 今天還沒有完成紀錄/);
+  assert.equal(board.content, '**今日進度排行榜（台灣時間）**\n第 1 名｜<@111>｜完成 2 筆、待辦 0 件\n第 2 名｜<@222>｜完成 1 筆、待辦 0 件\n第 3 名｜<@333>｜完成 0 筆、待辦 0 件\n\n-# 每個人的完成事項和待辦在下面。只有你看得到；晚上 22:00 會在串裡公開發布附 Summary 的晚間榜單。');
+  assert.match(board.followUps[0], /^\*\*第 1 名｜<@111>｜完成 2 筆、待辦 0 件\*\*\n完成：\n- #00000001 今天做完10個待辦\n- #00000002 開 PR 等 review\n\n待辦：\n- 沒有待辦\n\n\*\*第 2 名｜<@222>｜完成 1 筆、待辦 0 件\*\*\n完成：\n- #00000003 已發版\n/);
+  assert.match(board.followUps[0], /第 3 名｜<@333>｜完成 0 筆、待辦 0 件\*\*\n完成：\n- 今天還沒有完成紀錄/);
   // More finished items move a member up; the same count shares a rank.
   checkins.checkin(other, day, '寫文件', 'rank-1');
   checkins.checkin('333', day, '修 CI', 'rank-2');
@@ -138,7 +151,7 @@ test('公開回報和完成清單按人分組，同日多筆可以累計', async
   assert.deepEqual([...reranked.matchAll(/第 (\d) 名｜<@(\d+)>｜完成 (\d) 筆/g)].map(match => match.slice(1).join(' ')),
     ['1 111 2', '1 222 2', '1 333 2']);
   checkins.checkin('333', day, '發版', 'rank-5');
-  assert.match((await invoke(checkins, 'leaderboard', 'rank-6')).content, /^\*\*今日進度排行榜[^\n]*\n\n\*\*第 1 名｜<@333>｜完成 3 筆、待辦 0 件\*\*[\s\S]*第 2 名｜<@111>[\s\S]*第 2 名｜<@222>/);
+  assert.match((await invoke(checkins, 'leaderboard', 'rank-6')).content, /^\*\*今日進度排行榜[^\n]*\n第 1 名｜<@333>｜完成 3 筆、待辦 0 件\n第 2 名｜<@111>[^\n]*\n第 2 名｜<@222>/);
   assert.doesNotMatch(board.content, /七日內|七日外|昨天完成/);
   assert.equal(otherThread.checkins.joined(owner), false);
   await invoke(checkins, 'leave', '18');
@@ -277,15 +290,17 @@ test('個人總結僅限本人，支援日期和長清單，且只能移除自�
   for (let index = 0; index < 20; index++) {
     checkins.checkin(owner, day, `事項 ${index} ${'測'.repeat(90)}`, String(123456789012345680n + BigInt(index)));
   }
-  const longSummary = await invoke(checkins, 'my-summary', '26');
-  assert.equal(longSummary.flags, MessageFlags.Ephemeral);
-  assert.match(longSummary.content, /完成 20 筆、待辦 0 件。內容太長/);
-  assert.match(longSummary.files[0].attachment.toString('utf8'), /事項 0 /);
-  assert.match(longSummary.files[0].attachment.toString('utf8'), /事項 19 /);
-  const longBoard = await invoke(checkins, 'leaderboard', '27');
-  assert.equal(longBoard.flags, MessageFlags.Ephemeral);
-  assert.match(longBoard.content, /今日進度排行榜（台灣時間）｜2 人。內容太長，完整清單在附件/);
-  assert.match(longBoard.files[0].attachment.toString('utf8'), /事項 19 /);
+  // Too long for one message: sent as several, every one within Discord's limit, nothing dropped.
+  const longSummary = messages(await invoke(checkins, 'my-summary', '26'));
+  assert(longSummary.length > 1);
+  assert(longSummary.every(content => content.length <= 2000));
+  assert.match(longSummary[0], /^\*\*我的進度｜今天（台灣時間）\*\*\n\n\*\*完成 20 筆、待辦 0 件\*\*/);
+  assert.match(longSummary.join('\n'), /事項 0 [\s\S]*事項 19 /);
+  const longBoard = messages(await invoke(checkins, 'leaderboard', '27'));
+  assert.match(longBoard[0], /^\*\*今日進度排行榜（台灣時間）\*\*\n第 1 名｜<@111>｜完成 20 筆、待辦 0 件\n第 2 名｜<@222>/);
+  assert(longBoard.length > 2);
+  assert(longBoard.every(content => content.length <= 2000));
+  assert.match(longBoard.slice(1).join('\n'), /^\*\*第 1 名｜<@111>[\s\S]*事項 19 [\s\S]*\*\*第 2 名｜<@222>/);
   assert.deepEqual(checkinCommands.find(command => command.name === 'leaderboard').toJSON().options, []);
 });
 
