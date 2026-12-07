@@ -21,7 +21,8 @@ export async function buildDailyLeaderboard(rows, bird, heading = '今天完成�
     if (row.note != null) groups.get(row.owner).push(row);
   }
   const total = rows.filter(row => row.note != null).length;
-  const members = [...groups];
+  // Most finished items first; the same count shares a rank.
+  const members = [...groups].sort((a, b) => b[1].length - a[1].length);
   const summaries = [];
   for (let index = 0; index < members.length; index += 4) {
     const batch = members.slice(index, index + 4);
@@ -40,8 +41,10 @@ export async function buildDailyLeaderboard(rows, bird, heading = '今天完成�
   };
   const lineForEntry = entry =>
     `- ${entry.record_id ? `#${formatId(entry.record_id)} ` : ''}${preview(entry.note, 250)}`;
-  for (const { label, entries, summary } of summaries) {
-    const title = `**${label}｜${entries.length} 筆**`;
+  let rank = 0;
+  for (const [index, { label, entries, summary }] of summaries.entries()) {
+    if (!index || entries.length < summaries[index - 1].entries.length) rank = index + 1;
+    const title = `**第 ${rank} 名｜${label}｜${entries.length} 筆**`;
     const [first, ...rest] = entries;
     const continuation = `**${label}（續）**\n`;
     append(`\n${title}\n${first ? lineForEntry(first) : '- 今天沒有回報。'}`);

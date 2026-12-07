@@ -72,7 +72,7 @@ export function openCheckins(db) {
       COUNT(CASE WHEN kind = 'goal' THEN 1 END) OVER () AS pending_total,
       COUNT(*) OVER () AS row_count,
       ROW_NUMBER() OVER (
-        PARTITION BY owner ORDER BY COALESCE(kind = 'goal', 0), due, record_id DESC
+        PARTITION BY owner ORDER BY COALESCE(kind = 'goal', 0), due, record_id
       ) AS owner_row
     FROM records
     ORDER BY owner, owner_row
