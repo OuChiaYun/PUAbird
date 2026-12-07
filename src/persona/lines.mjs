@@ -57,6 +57,18 @@ export function checkinQuip(note) {
   return '';
 }
 
+// 新增待辦接話，模型寫不出來時用。
+const goalLines = [
+  'flag 立好了，我先截圖，截止那天我們再來對答案。',
+  '寫得很好，現在只差一件小事：真的去做。',
+  '又一個待辦，你的待辦清單比你的 commit 還勤勞。',
+  '好，我記住了。你最好也記得，因為我會提醒你。',
+];
+
+export function goalQuip(title) {
+  return goalLines[[...title].reduce((sum, char) => sum + char.codePointAt(0), 0) % goalLines.length];
+}
+
 // 榜單個人 Summary，模型寫不出來時用。
 export function summaryTip(notes) {
   if (!notes.length) return '今天沒有回報。明天可以先挑一件明確的小事，做完再用 /daily 記下結果。';

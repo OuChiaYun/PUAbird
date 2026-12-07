@@ -39,7 +39,7 @@ export async function buildDailyLeaderboard(rows, bird, heading = '今天完成�
     else pages[last] += `\n${section}`;
   };
   const lineForEntry = entry =>
-    `- ${preview(entry.note, 250)}${entry.record_id ? `（ID ${formatId(entry.record_id)}）` : ''}`;
+    `- ${entry.record_id ? `#${formatId(entry.record_id)} ` : ''}${preview(entry.note, 250)}`;
   for (const { label, entries, summary } of summaries) {
     const title = `**${label}｜${entries.length} 筆**`;
     const [first, ...rest] = entries;

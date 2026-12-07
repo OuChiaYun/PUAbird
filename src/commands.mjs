@@ -4,7 +4,7 @@ import { completionsPerPage } from './db/checkins.mjs';
 import { goalDeadline, goalLine, morningGoalTime } from './goals.mjs';
 import { formatId, parseId } from './ids.mjs';
 import { preview } from './leaderboard.mjs';
-import { checkinQuip } from './persona/lines.mjs';
+import { checkinQuip, goalQuip } from './persona/lines.mjs';
 
 const completionPageOption = option => option.setName('page').setDescription('頁碼，每頁 5 筆')
   .setMinValue(1).setMaxValue(1000000);
@@ -60,12 +60,13 @@ function quote(value) {
   return escapeMarkdown(value).split('\n').map(line => `> ${line}`).join('\n');
 }
 
-// Every public record post looks the same: who and what, the text quoted, then the ID and details.
-function recordPost(user, heading, text, details) {
-  return `**<@${user}> ${heading}**\n${quote(text)}\n-# ${details.join('｜')}`;
+// Every public record post looks the same: who and what, the text quoted, then the ID line.
+function recordPost(user, heading, text, footer) {
+  return `**<@${user}> ${heading}**\n${quote(text)}\n-# ${footer}`;
 }
 
-export async function handleCheckinCommand(interaction, checkins, day, dailyReply) {
+// birdReply(task, context) asks the model for PUAbird's reply under a post; it may be omitted.
+export async function handleCheckinCommand(interaction, checkins, day, birdReply) {
   const { options, commandName, user } = interaction;
   const respond = content => interaction.reply({ content, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
   const publicPost = content => ({ content, flags: MessageFlags.SuppressEmbeds, allowedMentions: { parse: [] } });
@@ -107,8 +108,9 @@ export async function handleCheckinCommand(interaction, checkins, day, dailyRepl
     const { optedOut, recordId: id } = checkins.addGoal(user.id, title, deadline, interaction.id);
     if (optedOut) return respond('你已退出本串的每日回報。請先用 /daily 並將 rejoin 設為 True 恢復參與。');
     if (id === null) return respond('這次待辦已處理，請用 /my-summary 查看自己的待辦。');
-    return interaction.reply(publicPost(recordPost(user.id, '新增待辦', title,
-      [`ID ${formatId(id)}`, `截止 <t:${Math.floor(deadline / 1000)}:f>`, `完成後用 /goal done id:${formatId(id)}`])));
+    const entry = recordPost(user.id, '新增待辦', title, `ID ${formatId(id)}｜截止 <t:${Math.floor(deadline / 1000)}:f>`);
+    const minutesLeft = Math.max(1, Math.ceil((deadline - interaction.createdTimestamp) / 60_000));
+    return postWithReply(entry, '新增待辦接話', { title, minutesLeft }, () => goalQuip(title));
   }
   if (commandName === 'daily') {
     const note = options.getString('note', true).trim();
@@ -124,27 +126,29 @@ export async function handleCheckinCommand(interaction, checkins, day, dailyRepl
     if (saved.optedOut) return respond('你已退出本串的每日回報。要重新加入，請用 /daily 並把 rejoin 設為 True。');
     if (saved.invalidGoal) return respond('找不到這筆還沒完成的待辦。請確認 ID，或省略 goal 直接回報。');
     if (!saved.changes) return respond('這次回報已處理，請用 /my-summary 查看自己的紀錄。');
-    const id = formatId(saved.recordId);
-    const entry = goal === null
-      ? recordPost(user.id, '的每日進度', note, [`ID ${id}`, `可用 /remove id:${id} 移除`])
-      : recordPost(user.id, '完成待辦', note, [`ID ${id}`, `待辦 ID ${formatId(goal)}`, `可用 /remove id:${id} 取消完成`]);
-    if (!dailyReply) return interaction.reply(publicPost(entry));
+    const heading = goal === null ? '的每日進度' : `的每日進度｜完成待辦 #${formatId(goal)}`;
+    const entry = recordPost(user.id, heading, note, `ID ${formatId(saved.recordId)}`);
+    return postWithReply(entry, '每日回報接話', { note }, () => checkinQuip(note));
+  }
+  // Posts the entry with PUAbird's reply below it, or a fixed line when the model has none.
+  async function postWithReply(entry, task, context, fallback) {
+    if (!birdReply) return interaction.reply(publicPost(entry));
     // A defer only shows Discord's loading state. The final post is published once.
     await interaction.deferReply();
     let line;
     try {
-      line = await dailyReply(note);
+      line = await birdReply(task, context);
     } catch (error) {
-      console.error('每日回報接話失敗', error.code ?? error.message);
+      console.error(`${task}失敗`, error.code ?? error.message);
     }
-    const quip = checkins.joined(user.id) ? line || checkinQuip(note) : '';
+    const quip = checkins.joined(user.id) ? line || fallback() : '';
     return interaction.editReply(publicPost([entry, quip].filter(Boolean).join('\n\n')));
   }
   if (commandName === 'remove') {
     const id = parseId(options.getString('id', true));
     if (id === null) return respond('請填紀錄旁的 8 位數 ID，例如 00000001。');
     const removed = checkins.removeRecord(user.id, id);
-    return respond(removed ? `已移除${removed}（ID ${formatId(id)}）。` : '找不到你可以移除的紀錄，請確認 ID。');
+    return respond(removed ? `已移除${removed} #${formatId(id)}。` : '找不到你可以移除的紀錄，請確認 ID。');
   }
   if (commandName === 'leaderboard' || commandName === 'my-summary') {
     const personal = commandName === 'my-summary';
@@ -176,7 +180,7 @@ export async function handleCheckinCommand(interaction, checkins, day, dailyRepl
       } else if (row.note === null) {
         lines.push('- 今天沒有回報（0 筆）。');
       } else {
-        lines.push(`- ${personal ? '' : '**完成** '}${preview(row.note, 96)}（ID ${formatId(row.record_id)}）`);
+        lines.push(`- ${personal ? '' : '**完成** '}#${formatId(row.record_id)} ${preview(row.note, 96)}`);
       }
     }
     const pendingGoals = personal ? checkins.goals.forOwner(user.id) : [];

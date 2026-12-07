@@ -19,14 +19,21 @@ test('待辦預設 22:00 截止、提前兩小時提醒，完成與移除後停�
   t.after(() => state.close());
   const { checkins } = state;
   const hour = 3_600_000;
-  const created = await invoke(checkins, 'goal', '401', { action: 'add', title: '補登入測試' });
-  assert.match(created.content, /^\*\*<@111> 新增待辦\*\*\n> 補登入測試\n-# ID 00000001｜截止 <t:\d+:f>｜完成後用 \/goal done id:00000001$/);
+  const created = await invoke(checkins, 'goal', '401', { action: 'add', title: '補登入測試' }, owner, async (task, input) => {
+    assert.equal(task, '新增待辦接話');
+    assert.deepEqual(input, { title: '補登入測試', minutesLeft: 12 * 60 });
+    return 'flag 立了，晚上十點對答案。';
+  });
+  assert.match(created.content, /^\*\*<@111> 新增待辦\*\*\n> 補登入測試\n-# ID 00000001｜截止 <t:\d+:f>\n\nflag 立了，晚上十點對答案。$/);
+  const fallback = await invoke(checkins, 'goal', '415', { action: 'add', title: '練習', deadline: '23:00' }, owner, async () => null);
+  assert.match(fallback.content, /-# ID 00000002｜截止 <t:\d+:f>\n\n\S/);
+  await invoke(checkins, 'remove', '416', { id: '2' });
   const pending = await invoke(checkins, 'my-summary', '400');
   assert.equal(pending.flags, MessageFlags.Ephemeral);
-  assert.match(pending.content, /沒有完成紀錄。[\s\S]*我目前的待辦｜共 1 件[\s\S]*補登入測試（ID 00000001）｜截止 2026-12-07 22:00/);
+  assert.match(pending.content, /沒有完成紀錄。[\s\S]*我目前的待辦｜共 1 件[\s\S]*#00000001 補登入測試｜截止 2026-12-07 22:00/);
   const board = await invoke(checkins, 'leaderboard', '398');
   assert.equal(board.flags, MessageFlags.Ephemeral);
-  assert.match(board.content, /完成 0 筆、待辦 1 件[\s\S]*<@111>[\s\S]*\*\*待辦\*\* 補登入測試（ID 00000001）/);
+  assert.match(board.content, /完成 0 筆、待辦 1 件[\s\S]*<@111>[\s\S]*\*\*待辦\*\* #00000001 補登入測試/);
   assert.doesNotMatch((await invoke(checkins, 'my-summary', '399', {}, other)).content, /補登入測試/);
   assert.equal(checkins.goals.list()[0].due, day + 22 * hour);
   assert.equal(goalDeadline(undefined, day, day + 23 * hour), null);
@@ -40,17 +47,16 @@ test('待辦預設 22:00 截止、提前兩小時提醒，完成與移除後停�
 
   await invoke(checkins, 'goal', '402', { action: 'add', title: '明天整理文件', deadline: '2026-12-08 19:30' });
   assert.equal(checkins.goals.forMorning(day).length, 1);
-  assert.match((await invoke(checkins, 'remove', '403', { id: '00000002' }, other)).content, /找不到/);
-  assert.match((await invoke(checkins, 'remove', '404', { id: '00000002' })).content, /已移除待辦/);
+  assert.match((await invoke(checkins, 'remove', '403', { id: '00000003' }, other)).content, /找不到/);
+  assert.match((await invoke(checkins, 'remove', '404', { id: '00000003' })).content, /已移除待辦 #00000003/);
   assert.match((await invoke(checkins, 'daily', '405', { note: '不是我的', goal: '00000001' }, other)).content, /找不到/);
   assert.equal(checkins.joined(other), false);
 
   const daily = await invoke(checkins, 'daily', '406', { note: '測試全部通過', goal: '00000001' });
-  assert.match(daily.content, /^\*\*<@111> 完成待辦\*\*\n> 測試全部通過\n-# ID 00000003｜待辦 ID 00000001｜可用 \/remove id:00000003 取消完成/);
+  assert.match(daily.content, /^\*\*<@111> 的每日進度｜完成待辦 #00000001\*\*\n> 測試全部通過\n-# ID 00000004$/);
   assert.deepEqual(checkins.goals.needingReminder(day + 20 * hour), []);
   assert.match((await invoke(checkins, 'my-summary', '408')).content, /測試全部通過[\s\S]*我目前的待辦｜共 0 件/);
-  assert.match(daily.content, /-# ID 00000003/);
-  await invoke(checkins, 'remove', '407', { id: '3' });
+  await invoke(checkins, 'remove', '407', { id: '4' });
   assert.equal(checkins.goals.needingReminder(day + 20 * hour)[0].id, 1);
   checkins.posts.save(reminderKey(1), ['已通知']);
   checkins.posts.advance(reminderKey(1), 1);
@@ -61,12 +67,12 @@ test('待辦預設 22:00 截止、提前兩小時提醒，完成與移除後停�
   assert.match((await invoke(checkins, 'goal', '409', { action: 'done', id: '00000001' }, other)).content, /找不到/);
   assert.match((await invoke(checkins, 'goal', '410', { action: 'done', id: 'abc' })).content, /8 位數字/);
   const done = await invoke(checkins, 'goal', '411', { action: 'done', id: '1' });
-  assert.match(done.content, /^\*\*<@111> 完成待辦\*\*\n> 補登入測試\n-# ID 00000004｜待辦 ID 00000001｜/);
+  assert.match(done.content, /^\*\*<@111> 的每日進度｜完成待辦 #00000001\*\*\n> 補登入測試\n-# ID 00000005$/);
   assert.deepEqual(checkins.goals.forOwner(owner), []);
   assert.match((await invoke(checkins, 'goal', '412', { action: 'done', id: '1' })).content, /找不到/);
   await invoke(checkins, 'goal', '413', { action: 'add', title: '寫文件' });
-  const noted = await invoke(checkins, 'goal', '414', { action: 'done', id: '00000005', note: '文件寫完還順便修了錯字' });
-  assert.match(noted.content, /> 文件寫完還順便修了錯字\n-# ID 00000006｜待辦 ID 00000005｜/);
+  const noted = await invoke(checkins, 'goal', '414', { action: 'done', id: '00000006', note: '文件寫完還順便修了錯字' });
+  assert.match(noted.content, /完成待辦 #00000006\*\*\n> 文件寫完還順便修了錯字\n-# ID 00000007$/);
 });
 
 async function invoke(checkins, commandName, id, options = {}, user = owner, dailyReply) {
@@ -108,11 +114,12 @@ test('公開回報和完成清單按人分組，同日多筆可以累計', async
   const first = await invoke(checkins, 'daily', '13', { note: '今天做完10個待辦' }, owner, async () => null);
   assert.match(first.content, /你怎麼做那麼快/);
   assert.equal(checkins.joined(owner), true);
-  const second = await invoke(checkins, 'daily', '14', { note: '開 PR\n等 review' }, owner, async note => {
+  const second = await invoke(checkins, 'daily', '14', { note: '開 PR\n等 review' }, owner, async (task, { note }) => {
+    assert.equal(task, '每日回報接話');
     assert.equal(checkins.completions(day, 1, owner)[0].note, note);
     return 'PR 都開了，下一題叫等 review。';
   });
-  assert.match(second.content, /^\*\*<@111> 的每日進度\*\*\n> 開 PR\n> 等 review\n-# ID 00000002｜可用 \/remove id:00000002 移除\n\nPR 都開了/);
+  assert.match(second.content, /^\*\*<@111> 的每日進度\*\*\n> 開 PR\n> 等 review\n-# ID 00000002\n\nPR 都開了/);
   assert.equal(second.flags, MessageFlags.SuppressEmbeds);
   assert.deepEqual(second.allowedMentions, { parse: [] });
   assert.equal(checkins.checkin(owner, day, '重送', '13').changes, 0);
@@ -121,7 +128,7 @@ test('公開回報和完成清單按人分組，同日多筆可以累計', async
   checkins.checkin(owner, day - 6 * DAY, '七日內', '10');
   checkins.checkin(owner, day - 7 * DAY, '七日外', '09');
   const board = await invoke(checkins, 'leaderboard', '16');
-  assert.match(board.content, /完成 3 筆、待辦 0 件[\s\S]*\*\*<@111>\*\*\n- \*\*完成\*\* 開 PR 等 review（ID 00000002）\n- \*\*完成\*\* 今天做完10個待辦（ID 00000001）\n\n\*\*<@222>\*\*\n- \*\*完成\*\* 已發版（ID 00000003）/);
+  assert.match(board.content, /完成 3 筆、待辦 0 件[\s\S]*\*\*<@111>\*\*\n- \*\*完成\*\* #00000002 開 PR 等 review\n- \*\*完成\*\* #00000001 今天做完10個待辦\n\n\*\*<@222>\*\*\n- \*\*完成\*\* #00000003 已發版/);
   assert.match(board.content, /<@333>[\s\S]*今天沒有回報（0 筆）/);
   assert.doesNotMatch(board.content, /七日內|七日外|昨天完成/);
   assert.equal(otherThread.checkins.joined(owner), false);
@@ -251,7 +258,7 @@ test('個人總結僅限本人，支援日期和長清單，且只能移除自�
   checkins.checkin(other, day, '另一個人的回報', '123456789012345679');
   const summary = await invoke(checkins, 'my-summary', '21', { date: '20261207' });
   assert.equal(summary.flags, MessageFlags.Ephemeral);
-  assert.match(summary.content, /補登入測試（ID 00000001）/);
+  assert.match(summary.content, /- #00000001 補登入測試/);
   assert.doesNotMatch(summary.content, /另一個人的回報/);
   assert.match((await invoke(checkins, 'my-summary', '22')).content, /我今天完成了什麼/);
   assert.match((await invoke(checkins, 'my-summary', '23', { date: '20260230' })).content, /請輸入有效日期/);

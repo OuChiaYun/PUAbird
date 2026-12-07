@@ -20,7 +20,7 @@ export function goalDeadline(value, today, now) {
 export const reminderKey = id => `reminder:${id}`;
 
 export function goalLine(goal) {
-  return `${escapeMarkdown(goal.title)}（ID ${formatId(goal.id)}）`;
+  return `#${formatId(goal.id)} ${escapeMarkdown(goal.title)}`;
 }
 
 export function goalBoard(rows, heading, now) {

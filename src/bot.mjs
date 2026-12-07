@@ -351,11 +351,11 @@ async function handleInteraction(interaction) {
       }
       return;
     }
-    return handleCheckinCommand(interaction, thread.state.checkins, day, async note => {
+    return handleCheckinCommand(interaction, thread.state.checkins, day, async (task, input) => {
       const context = await chatContext(interaction.channel, interaction.createdTimestamp).catch(() => []);
-      return generateReply(thread.state, '每日回報接話', {
+      return generateReply(thread.state, task, {
         target: aboutMember(thread.state, interaction.user.id, interaction.createdTimestamp),
-        note,
+        ...input,
         date: new Date(day + 8 * 3_600_000).toISOString().slice(0, 10),
         thread: threadContext(context, interaction.user.id),
       });
