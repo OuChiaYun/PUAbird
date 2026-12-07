@@ -75,13 +75,6 @@ export function summaryTip(notes) {
   return `今天完成了 ${notes.length} 件事。明天可以從最後一件的下一步接著做，做完記得用 /daily 留下結果。`;
 }
 
-// 榜單全體 Summary，模型寫不出來時用。
-export function overallSummaryFallback(total) {
-  return total
-    ? `今天大家一共完成了 ${total} 件事，詳細內容見上方各人的紀錄。明天先從各自還沒完成的待辦接著推進。`
-    : '今天沒有人登記回報。明天每人先完成一件小事，再用 /daily 記下來。';
-}
-
 // 榜單 Note，模型寫不出來時用。
 export function noteFallback(total) {
   return total

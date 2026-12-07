@@ -227,13 +227,9 @@ test('每日榜單預設 22:00，管理者可改時間且跨午夜能補發', as
   assert.deepEqual(checkins.posts.get(`leaderboard:${day}`), { pages: ['第一頁', '第二頁'], sent: 1 });
 });
 
-test('榜單逐筆按人列出回報，並附個人與全體 Summary', async () => {
+test('晚間榜單先單獨發排名，再逐筆列出回報、個人 Summary 和 Note', async () => {
   const seen = [];
   const bird = async (task, context) => {
-    if (task === '榜單全體總結') {
-      assert.equal(context.summaries.length, 8);
-      return '明天八位都可以先寫一個可驗證的步驟。';
-    }
     if (task === '榜單 Note') {
       assert.deepEqual(context.goals, ['補文件']);
       assert.ok(context.records.includes('別人的回報'));
@@ -250,31 +246,34 @@ test('榜單逐筆按人列出回報，並附個人與全體 Summary', async () 
   const pages = await buildDailyLeaderboard(rows, bird, '今天完成了什麼', [{ title: '補文件' }]);
   assert.deepEqual(seen.slice(0, 2), [['第一筆', '第二筆'], ['別人的回報']]);
   assert.deepEqual(seen.at(-1), []);
-  assert(pages.length > 1);
+  assert.equal(pages[0], '**今天完成了什麼｜8 筆回報**\n第 1 名｜阿巴｜2 筆\n第 2 名｜阿凱｜1 筆\n第 2 名｜甲｜1 筆\n第 2 名｜乙｜1 筆\n第 2 名｜丙｜1 筆\n第 2 名｜丁｜1 筆\n第 2 名｜戊｜1 筆\n第 8 名｜小林｜0 筆');
+  assert(pages.length > 2);
   assert(pages.every(page => page.length <= 2000));
-  assert.match(pages[0], /\*\*第 1 名｜阿巴｜2 筆\*\*\n- 第一筆\n- 第二筆\n\*\*Summary\*\*：/);
-  assert.match(pages[0], /\*\*第 2 名｜阿凱｜1 筆\*\*\n- 別人的回報\n\*\*Summary\*\*：/);
-  assert.match(pages.join('\n'), /第 8 名｜小林｜0 筆\*\*\n- 今天沒有回報。\n\*\*Summary\*\*：/);
-  assert.match(pages.at(-1), /全體 Summary\*\*\n明天八位都可以先寫一個可驗證的步驟。\n\n\*\*Note\*\*\n明天一定會更好，因為我已經替你們答應了。$/);
+  assert.match(pages[1], /^\*\*第 1 名｜阿巴｜2 筆\*\*\n- 第一筆\n- 第二筆\n\*\*Summary\*\*：/);
+  const details = pages.slice(1).join('\n');
+  assert.match(details, /\*\*第 2 名｜阿凱｜1 筆\*\*\n- 別人的回報\n\*\*Summary\*\*：/);
+  assert.match(details, /第 8 名｜小林｜0 筆\*\*\n- 今天沒有回報。\n\*\*Summary\*\*：/);
+  assert.doesNotMatch(details, /全體 Summary/);
+  assert.match(pages.at(-1), /\*\*Note\*\*\n明天一定會更好，因為我已經替你們答應了。$/);
 });
 
 test('重複回報照樣列出，個人總結不重複餵給模型，模型失敗時改用備用句', async () => {
   const note = '刷了 Largest Rectangle in Histogram';
-  const [page] = await buildDailyLeaderboard([
+  const pages = await buildDailyLeaderboard([
     { owner: '阿巴', note }, { owner: '阿巴', note },
   ], async (task, context) => {
     if (task === '榜單成員總結') {
       assert.deepEqual(context.records, [note]);
-    } else if (task === '榜單全體總結') {
-      assert.deepEqual(context.summaries[0].records, [note]);
+    } else {
+      assert.equal(task, '榜單 Note');
+      assert.deepEqual(context.records, [note]);
     }
     return null;
   });
-  assert.match(page, /阿巴｜2 筆/);
-  assert.equal(page.split(note).length - 1, 2);
-  assert.match(page, /\*\*Summary\*\*：今天完成了 1 件事/);
-  assert.match(page, /全體 Summary\*\*\n今天大家一共完成了 2 件事/);
-  assert.match(page, /\*\*Note\*\*\n明天一定會更好的/);
+  assert.deepEqual(pages, [
+    '**今天完成了什麼｜2 筆回報**\n第 1 名｜阿巴｜2 筆',
+    `**第 1 名｜阿巴｜2 筆**\n- ${note}\n- ${note}\n**Summary**：今天完成了 1 件事。明天可以從最後一件的下一步接著做，做完記得用 /daily 留下結果。\n\n**Note**\n明天一定會更好的，因為今天的你們已經證明自己做得到了。所以明天要是沒做到，那就不是能力問題，是你們不夠愛我。`,
+  ]);
 });
 
 test('個人總結僅限本人，支援日期和長清單，且只能移除自己的回報', async t => {
