@@ -17,8 +17,6 @@ export function goalDeadline(value, today, now) {
   return deadline > now ? deadline : null;
 }
 
-export const reminderKey = id => `reminder:${id}`;
-
 export function goalLine(goal) {
   return `#${formatId(goal.id)} ${escapeMarkdown(goal.title)}`;
 }

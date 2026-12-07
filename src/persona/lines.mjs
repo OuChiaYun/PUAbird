@@ -36,9 +36,6 @@ export function codexNotice(dead, sequence, accountBlocked) {
 // Codex 帳號額度用完時，回嘴和 /budget 的私下提示。
 export const blockedNotice = '我的腦子被 Codex 收回去了（帳號額度用完），現在你回嘴我也只能眨眼睛。恢復後我會在串裡大聲宣布。';
 
-// 待辦截止前提醒，模型寫不出來時用。
-export const goalReminderFallback = '你說你會把這件事做完，我到現在都還記得。先做你會做的部分，如果不知道下一步怎麼做，就把錯誤訊息或你卡住的地方貼出來。拜託別讓我比你還關心這件事。';
-
 // /daily 接話，模型寫不出來時依回報內容挑一句。
 export function checkinQuip(note) {
   if (/(?:做完|完成|搞定|收掉|解掉)\s*(?:[1-9]\d{1,3}|[一二三四五六七八九]?十[一二三四五六七八九]?)\s*(?:個|項|件|張|筆)/.test(note)) {

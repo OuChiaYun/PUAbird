@@ -77,7 +77,7 @@ export async function handleCheckinCommand(interaction, checkins, day, birdReply
       '- `/bird-settings time:` 設定每日榜單時間（管理員）。',
       '- `/test-leaderboard` 私下預覽今晚會公開發布、附 Summary 的晚間榜單（管理員）。',
       '',
-      `台灣時間 ${morningGoalTime} 公布今日待辦，**${checkins.leaderboardTime()}** 發布晚間榜單和剩餘待辦。截止前兩小時公開提醒。`,
+      `台灣時間每天 ${morningGoalTime} 公布並 @ 所有人還沒完成的待辦，**${checkins.leaderboardTime()}** 發布晚間榜單和剩餘待辦。`,
     ].join('\n'));
   }
   if (commandName === 'leave') {

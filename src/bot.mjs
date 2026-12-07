@@ -12,14 +12,14 @@ import { backend, channelIds, codexBin, key, model, token } from './config.mjs';
 import { MESSAGE_LIMIT } from './db/budget.mjs';
 import { openState } from './db/index.mjs';
 import { LIMIT } from './db/rollcall.mjs';
-import { goalBoard, goalLine, morningGoalTime, reminderKey } from './goals.mjs';
+import { goalBoard, morningGoalTime } from './goals.mjs';
 import { commandContext, looksLikeCommand, messageInteraction, ruleCommand, slashCommand } from './intent.mjs';
 import { buildDailyLeaderboard, scheduledLeaderboardDay } from './leaderboard.mjs';
 import { BUDGETED_TASK, createBird, generateWithBudget, parseMentionReply } from './model/bird.mjs';
 import { createCodexLimitsReader, createCodexRunner } from './model/codex.mjs';
 import { selfDescription } from './persona/character.mjs';
 import { pickDailyMood } from './persona/moods.mjs';
-import { blockedNotice, codexNotice, goalReminderFallback } from './persona/lines.mjs';
+import { blockedNotice, codexNotice } from './persona/lines.mjs';
 import { DAY, roundAt, taipeiDayAt } from './time.mjs';
 
 mkdirSync('data', { recursive: true });
@@ -261,49 +261,32 @@ async function publishLeaderboard(channelId, thread, day) {
   }
 }
 
+// Every day at 11:00 Taipei time, posts everyone's open goals and mentions their owners.
 async function publishGoalAnnouncements(channelId, thread) {
   if (thread.goalsRunning || !client.isReady() || !thread.state.checkins.tracking()) return;
   const now = Date.now();
-  const today = taipeiDayAt(now);
   const { goals, posts } = thread.state.checkins;
-  const morningDay = scheduledLeaderboardDay(now, today, morningGoalTime);
-  const morningKey = morningDay === null ? null : `morning:${morningDay}`;
-  const morningRun = morningKey ? posts.get(morningKey) : null;
-  const morningPending = morningKey && (!morningRun || morningRun.sent < morningRun.pages.length);
-  const reminders = goals.needingReminder(now);
-  if (!morningPending && !reminders.length) return;
+  const morningDay = scheduledLeaderboardDay(now, taipeiDayAt(now), morningGoalTime);
+  if (morningDay === null) return;
+  const key = `morning:${morningDay}`;
+  const run = posts.get(key);
+  if (run && run.sent >= run.pages.length) return;
   thread.goalsRunning = true;
   try {
     const channel = await client.channels.fetch(channelId);
     if (!channel?.isThread()) return;
-    const send = async (key, index, content, mentions = noMentions) => {
-      const nonce = createHash('sha256').update(`goal:${channelId}:${key}:${index}`).digest('hex').slice(0, 24);
-      await channel.send({ content, nonce, enforceNonce: true, allowedMentions: mentions, flags: MessageFlags.SuppressEmbeds });
-      posts.advance(key, index + 1);
-    };
-    if (morningPending) {
-      if (!morningRun) posts.save(morningKey, goalBoard(goals.forMorning(morningDay), '今天要做的事', Date.now()));
-      const run = morningRun ?? posts.get(morningKey);
-      for (let index = run.sent; index < run.pages.length; index++) {
-        await send(morningKey, index, run.pages[index]);
-      }
+    if (!run) {
+      const open = goals.list();
+      // No open goals: save an empty run so the day counts as done without posting.
+      posts.save(key, open.length ? goalBoard(open, '早安，大家今天的待辦', Date.now()) : []);
     }
-    for (const goal of reminders) {
-      if (!goals.pendingGoal(goal.id) || goal.due <= Date.now()) continue;
-      const key = reminderKey(goal.id);
-      try {
-        if (!posts.get(key)) {
-          const minutesLeft = Math.max(1, Math.ceil((goal.due - Date.now()) / minute));
-          const line = await generateReply(thread.state, '公開待辦催促', { title: goal.title, minutesLeft })
-            .catch(() => null);
-          posts.save(key, [`**<@${goal.owner}> 的待辦提醒**\n${goalLine(goal)}｜截止 <t:${Math.floor(goal.due / 1000)}:R>\n\n${line || goalReminderFallback}`]);
-        }
-        if (goals.pendingGoal(goal.id) && goal.due > Date.now()) {
-          await send(key, 0, posts.get(key).pages[0], { parse: [], users: [goal.owner] });
-        }
-      } catch (error) {
-        console.error(`討論串 ${channelId} 無法發送目標 #${goal.id} 的提醒`, error.code ?? error.message);
-      }
+    const { pages, sent } = posts.get(key);
+    for (let index = sent; index < pages.length; index++) {
+      const users = [...new Set(Array.from(pages[index].matchAll(/<@(\d{17,20})>/g), match => match[1]))].slice(0, 100);
+      const nonce = createHash('sha256').update(`goal:${channelId}:${key}:${index}`).digest('hex').slice(0, 24);
+      await channel.send({ content: pages[index], nonce, enforceNonce: true, allowedMentions: { parse: [], users },
+        flags: MessageFlags.SuppressEmbeds });
+      posts.advance(key, index + 1);
     }
   } catch (error) {
     console.error(`討論串 ${channelId} 無法發送待辦公告`, error.code ?? error.message);

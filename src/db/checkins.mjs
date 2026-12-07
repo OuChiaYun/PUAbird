@@ -115,9 +115,6 @@ export function openCheckins(db) {
   };
 }
 
-const hour = 3_600_000;
-const day = 24 * hour;
-
 export function openGoals(db) {
   // A retried Discord interaction inserts nothing. Checking first, instead of ON CONFLICT,
   // keeps AUTOINCREMENT from spending a number on the duplicate and leaving a gap.
@@ -143,12 +140,6 @@ export function openGoals(db) {
     SELECT id, text AS title, due FROM activity_records
     WHERE kind = 'goal' AND owner = ? AND removed = 0 AND completed_by IS NULL ORDER BY due, id
   `);
-  const reminders = db.prepare(`
-    ${pending} AND goals.due > ? AND goals.due <= ?
-    AND NOT EXISTS (SELECT 1 FROM scheduled_posts AS post
-      WHERE post.key = 'reminder:' || goals.id AND post.sent > 0)
-    ORDER BY goals.due, goals.id
-  `);
   const pendingGoal = db.prepare(`${pending} AND goals.id = ?`);
   return {
     add: (owner, title, due, interactionId) => insert.get(owner, title, due, interactionId)?.id ?? null,
@@ -157,8 +148,6 @@ export function openGoals(db) {
     reopen: dailyId => reopen.run(dailyId),
     list: (before = Number.MAX_SAFE_INTEGER) => list.all(before),
     forOwner: owner => forOwner.all(owner),
-    forMorning: today => list.all(today + day),
-    needingReminder: now => reminders.all(now, now + 2 * hour),
     pendingGoal: id => pendingGoal.get(id),
   };
 }

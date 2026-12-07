@@ -5,7 +5,7 @@ import { MessageFlags, PermissionFlagsBits, PermissionsBitField } from 'discord.
 import { checkinCommands, handleCheckinCommand } from '../src/commands.mjs';
 import { openCheckins } from '../src/db/checkins.mjs';
 import { openState } from '../src/db/index.mjs';
-import { goalBoard, goalDeadline, morningGoalTime, reminderKey } from '../src/goals.mjs';
+import { goalBoard, goalDeadline, morningGoalTime } from '../src/goals.mjs';
 import { formatId, parseId } from '../src/ids.mjs';
 import { buildDailyLeaderboard, scheduledLeaderboardDay } from '../src/leaderboard.mjs';
 import { DAY, taipeiDayAt } from '../src/time.mjs';
@@ -14,7 +14,7 @@ const day = taipeiDayAt(Date.parse('2026-12-07T21:00:00+08:00'));
 const owner = '111';
 const other = '222';
 
-test('待辦預設 22:00 截止、提前兩小時提醒，完成與移除後停止提醒', async t => {
+test('待辦預設 22:00 截止，早上 11:00 的公告列出所有人還沒完成的待辦', async t => {
   const state = openState(':memory:');
   t.after(() => state.close());
   const { checkins } = state;
@@ -42,14 +42,13 @@ test('待辦預設 22:00 截止、提前兩小時提醒，完成與移除後停�
   assert.equal(goalDeadline(undefined, day, day + 23 * hour), null);
   assert.equal(goalDeadline('2027-02-30 19:30', day, day), null);
   assert.equal(goalDeadline('19:30', day, day), day + 19.5 * hour);
-  assert.deepEqual(checkins.goals.needingReminder(day + 20 * hour - 1), []);
-  assert.equal(checkins.goals.needingReminder(day + 20 * hour)[0].id, 1);
   assert.equal(scheduledLeaderboardDay(day + 10 * hour, day, morningGoalTime), null);
   assert.equal(scheduledLeaderboardDay(day + 11 * hour, day, morningGoalTime), day);
-  assert.match(goalBoard(checkins.goals.forMorning(day), '今天要做的事', day + 11 * hour)[0], /<@111>[\s\S]*補登入測試/);
+  assert.match(goalBoard(checkins.goals.list(), '早安，大家今天的待辦', day + 11 * hour)[0], /<@111>[\s\S]*補登入測試/);
 
+  // The morning board lists every open goal, including ones due on a later day.
   await invoke(checkins, 'goal', '402', { action: 'add', title: '明天整理文件', deadline: '2026-12-08 19:30' });
-  assert.equal(checkins.goals.forMorning(day).length, 1);
+  assert.deepEqual(checkins.goals.list().map(goal => goal.id), [1, 3]);
   assert.match((await invoke(checkins, 'remove', '403', { id: '00000003' }, other)).content, /找不到/);
   assert.match((await invoke(checkins, 'remove', '404', { id: '00000003' })).content, /已移除待辦 #00000003/);
   assert.match((await invoke(checkins, 'goal', '405', { action: 'done', id: '00000001', note: '不是我的' }, other)).content, /找不到/);
@@ -57,13 +56,10 @@ test('待辦預設 22:00 截止、提前兩小時提醒，完成與移除後停�
 
   const daily = await invoke(checkins, 'goal', '406', { action: 'done', id: '00000001', note: '測試全部通過' });
   assert.match(daily.content, /^\*\*<@111> 的每日進度｜完成待辦 #00000001\*\*\n> 測試全部通過\n-# ID 00000004$/);
-  assert.deepEqual(checkins.goals.needingReminder(day + 20 * hour), []);
+  assert.deepEqual(checkins.goals.list(), []);
   assert.match((await invoke(checkins, 'my-summary', '408')).content, /完成 1 筆、待辦 0 件[\s\S]*測試全部通過[\s\S]*待辦：\n- 沒有待辦/);
   await invoke(checkins, 'remove', '407', { id: '4' });
-  assert.equal(checkins.goals.needingReminder(day + 20 * hour)[0].id, 1);
-  checkins.posts.save(reminderKey(1), ['已通知']);
-  checkins.posts.advance(reminderKey(1), 1);
-  assert.deepEqual(checkins.goals.needingReminder(day + 21 * hour), []);
+  assert.deepEqual(checkins.goals.list().map(goal => goal.id), [1]);
   assert.match(goalBoard(checkins.goals.list(), '今晚還沒完成的待辦', day + 22 * hour)[0], /已逾期/);
 
   // /goal done completes the goal and posts it like a daily report, using the title when no note is given.
@@ -191,9 +187,8 @@ test('舊版資料搬進統一的資料表後刪除舊表，ID、提醒與榜單
     assert.equal(openCheckins(db).goals.forOwner(owner)[0].id, 7);
     assert.equal(openCheckins(db).leaderboardRows(day).length, 1);
     assert.deepEqual(checkins.posts.get(`leaderboard:${day}`), { pages: ['舊榜單'], sent: 1 });
-    assert.deepEqual(checkins.posts.get(reminderKey(7)), { pages: ['已提醒'], sent: 1 });
+    assert.deepEqual(checkins.posts.get('reminder:7'), { pages: ['已提醒'], sent: 1 });
     assert.deepEqual(checkins.posts.get(`morning:${day}`), { pages: ['早安'], sent: 0 });
-    assert.deepEqual(checkins.goals.needingReminder(day + DAY - 3_600_000), []);
     assert.equal(checkins.removeRecord(owner, 8), '每日回報');
     assert.deepEqual(openCheckins(db).completions(day, owner), []);
     const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").all().map(row => row.name);
