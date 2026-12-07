@@ -106,8 +106,7 @@ export async function handleCheckinCommand(interaction, checkins, day, birdReply
     if (id === null) return respond('這次待辦已處理，請用 /my-summary 查看自己的待辦。');
     const entry = recordPost(user.id, '新增待辦', title, `ID ${formatId(id)}｜截止 <t:${Math.floor(deadline / 1000)}:f>`);
     const minutesLeft = Math.max(1, Math.ceil((deadline - interaction.createdTimestamp) / 60_000));
-    // Only the time left goes to the model: the reply is about setting a goal, not what it says.
-    return postWithReply(entry, '新增待辦接話', { minutesLeft }, () => goalQuip(title));
+    return postWithReply(entry, '新增待辦接話', { title, minutesLeft }, () => goalQuip(title));
   }
   if (commandName === 'daily') {
     const note = options.getString('note', true).trim();

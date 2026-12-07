@@ -22,7 +22,7 @@ test('待辦預設 22:00 截止，早上 11:00 的公告列出所有人還沒完
   const hour = 3_600_000;
   const created = await invoke(checkins, 'goal', '401', { action: 'add', title: '補登入測試' }, owner, async (task, input) => {
     assert.equal(task, '新增待辦接話');
-    assert.deepEqual(input, { minutesLeft: 12 * 60 });
+    assert.deepEqual(input, { title: '補登入測試', minutesLeft: 12 * 60 });
     return 'flag 立了，晚上十點對答案。';
   });
   assert.match(created.content, /^\*\*<@111> 新增待辦\*\*\n> 補登入測試\n-# ID 00000001｜截止 <t:\d+:f>\n\nflag 立了，晚上十點對答案。$/);
@@ -227,7 +227,7 @@ test('晚間榜單先單獨發排名，再逐筆列出回報、個人 Summary �
   const seen = [];
   const bird = async (task, context) => {
     if (task === '榜單 Note') {
-      assert.equal(context.openGoals, 1);
+      assert.deepEqual(context.goals, ['補文件']);
       assert.ok(context.records.includes('別人的回報'));
       return '明天一定會更好，因為我已經替你們答應了。';
     }

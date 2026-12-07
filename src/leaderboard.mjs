@@ -20,7 +20,7 @@ export function scheduledLeaderboardDay(now, today, time) {
   return now - (scheduled + day - today) < 3_600_000 ? day : null;
 }
 
-// goals are the open goals; only their number reaches the Note. recentNotes are the
+// goals are the open goals ({ title }), which the closing Note may touch on; recentNotes are the
 // Notes of the last few boards, so tonight's does not repeat them.
 export async function buildDailyLeaderboard(rows, bird, heading = '今天完成了什麼', goals = [], recentNotes = []) {
   const groups = new Map();
@@ -55,7 +55,7 @@ export async function buildDailyLeaderboard(rows, bird, heading = '今天完成�
   ].join('\n'));
   const note = await bird('榜單 Note', {
     records: summaries.flatMap(member => member.records),
-    openGoals: goals.length,
+    goals: goals.map(goal => goal.title),
     recentNotes,
   }).catch(() => null);
   sections.push(`**Note**\n${note || noteFallback()}`);
