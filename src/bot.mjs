@@ -17,6 +17,7 @@ import { commandContext, looksLikeCommand, messageInteraction, ruleCommand, slas
 import { buildDailyLeaderboard, scheduledLeaderboardDay } from './leaderboard.mjs';
 import { BUDGETED_TASK, createBird, generateWithBudget, parseMentionReply } from './model/bird.mjs';
 import { createCodexLimitsReader, createCodexRunner } from './model/codex.mjs';
+import { pickAngle } from './persona/angles.mjs';
 import { selfDescription } from './persona/character.mjs';
 import { blockedNotice, codexNotice, goalReminderFallback } from './persona/lines.mjs';
 import { DAY, roundAt, taipeiDayAt } from './time.mjs';
@@ -26,6 +27,8 @@ const threads = new Map([...new Set(channelIds)].map(channelId => [channelId, {
   state: openState(`data/${channelId}.sqlite`),
   pending: new Set(),
   manualRoasts: new Set(),
+  // PUAbird's latest /daily and /goal replies, so the next one avoids their patterns.
+  recentQuips: [],
   running: false,
   goalsRunning: false,
   scanning: false,
@@ -319,9 +322,15 @@ function budgetText(state, now) {
 }
 
 // Runs a daily-report or goal command; PUAbird's reply under a post never counts toward the budget.
-// The reply is about that one post only, so the model gets no chat history or past records.
+// The reply is about that one post only, so the model gets no chat history or past records. A
+// random angle and the latest replies keep it from repeating the same sentence pattern.
 function runCheckinCommand(thread, interaction, day) {
-  return handleCheckinCommand(interaction, thread.state.checkins, day, (task, input) => generateReply(thread.state, task, input));
+  return handleCheckinCommand(interaction, thread.state.checkins, day, async (task, input) => {
+    const line = await generateReply(thread.state, task,
+      { ...input, angle: pickAngle(), recentReplies: thread.recentQuips });
+    if (line) thread.recentQuips = [line, ...thread.recentQuips].slice(0, 8);
+    return line;
+  });
 }
 
 // "@PUAbird 我今天的紀錄" and the like: runs the command the member means and returns true, or

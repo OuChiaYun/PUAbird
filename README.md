@@ -100,6 +100,7 @@ src/
     bird.mjs           Codex CLI 或 OpenAI API，額度扣除與輸出清理
     codex.mjs          Codex CLI 執行與額度查詢
   persona/             情勒鳥的人設與文案
+    angles.mjs         /daily、/goal 接話隨機挑的切入方式，想加新花樣就加在這裡
     character.mjs      身分、說話方式、幽默感、互嘴分寸、輸出規則、自我介紹用的事實
     tasks.mjs          各情境的指示（點名、回嘴、被 @、榜單、待辦催促…）
     lines.mjs          不經模型的固定文案與備用文字

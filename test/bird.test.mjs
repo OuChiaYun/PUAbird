@@ -10,6 +10,7 @@ import { openCodexBudget } from '../src/db/budget.mjs';
 import { openState } from '../src/db/index.mjs';
 import { BUDGETED_TASK, createBird, generateWithBudget, parseMentionReply } from '../src/model/bird.mjs';
 import { codexLimitSnapshot, createCodexLimitsReader } from '../src/model/codex.mjs';
+import { angles, pickAngle } from '../src/persona/angles.mjs';
 import { codexNotice } from '../src/persona/lines.mjs';
 import { DAY, roundAt, taipeiDayAt } from '../src/time.mjs';
 
@@ -290,4 +291,11 @@ test('沒有當事人樣本時也會依 thread 內容現寫，模型故障會回
   assert.equal(await bird('點名', { samples: [], thread }), '趁 build 還在跑先開個 issue 會怎樣');
   const broken = createBird({ backend: 'codex', runCodex: async () => { throw new Error('offline'); } });
   await assert.rejects(broken('點名', { samples: [], thread }), /offline/);
+});
+
+test('每次接話隨機挑一種切入方式，而且每種都可能被挑到', () => {
+  assert.equal(pickAngle(() => 0), angles[0]);
+  assert.equal(pickAngle(() => angles.length - 1), angles.at(-1));
+  assert.ok(angles.length >= 12);
+  assert.equal(new Set(angles).size, angles.length);
 });
