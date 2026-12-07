@@ -1,0 +1,68 @@
+// Calling the model: the Codex CLI or the OpenAI Responses API, plus cleaning up its answer.
+import { MESSAGE_LIMIT } from '../db/budget.mjs';
+import { instructions } from '../persona/index.mjs';
+import { taipeiDayAt } from '../time.mjs';
+
+// Only chat where a member @-mentions the bird counts toward MESSAGE_LIMIT. Daily replies,
+// roll calls, comebacks, leaderboard summaries, goal reminders and unprompted remarks are free.
+export const BUDGETED_TASK = '被標註聊天';
+
+export function createBird({ backend, key, model, request = fetch, runCodex }) {
+  const runCli = backend === 'codex' ? runCodex : undefined;
+  if (backend !== 'openai' && !runCli) throw new Error(`缺少 ${backend} CLI 執行設定`);
+  return async (task, context) => {
+    if (runCli) {
+      return cleanLine(task, await runCli(`${instructions}\n\n聊天資料（JSON）\n${JSON.stringify({ task, ...context })}`));
+    }
+
+    const response = await request('https://api.openai.com/v1/responses', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        instructions,
+        input: JSON.stringify({ task, ...context }),
+        max_output_tokens: task === '被標註聊天' ? 850 : 400,
+        reasoning: { effort: 'none' },
+        store: false,
+      }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!response.ok) throw new Error(`OpenAI API HTTP ${response.status}`);
+    const result = await response.json();
+    const line = result.output?.flatMap(item => item.content ?? [])
+      .filter(item => item.type === 'output_text').map(item => item.text).join('').trim();
+    return cleanLine(task, line);
+  };
+}
+
+export async function generateWithBudget(budget, generate, task, context, now = Date.now(),
+  budgetKey = taipeiDayAt(now), limit = MESSAGE_LIMIT) {
+  if (!budget.reserve(budgetKey, limit)) return null;
+  let line;
+  try {
+    line = await generate(task, context);
+    return line;
+  } finally {
+    if (!line) budget.release(budgetKey);
+  }
+}
+
+export function parseMentionReply(line) {
+  const match = /^(ANSWER|BANTER)\s*\r?\n([\s\S]+)$/.exec(line);
+  return {
+    banter: match?.[1] === 'BANTER',
+    content: (match?.[2] ?? line).trim(),
+  };
+}
+
+function cleanLine(task, line) {
+  if (!line?.trim()) throw new Error('模型沒有傳回台詞');
+  if (/^PASS[.!。]?$/i.test(line.trim())) {
+    if (task === '主動插話') return null;
+    throw new Error('模型略過了指定回覆');
+  }
+  const limit = task === '被標註聊天' ? 1800 : 400;
+  const content = line.trim().replaceAll(/https?:\/\/\S+|discord\.gg\/\S+/gi, '[連結]');
+  return (task === '被標註聊天' ? content : content.replaceAll('@', '＠')).slice(0, limit);
+}

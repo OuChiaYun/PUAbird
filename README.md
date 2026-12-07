@@ -1,0 +1,114 @@
+# 情勒鳥 Discord Bot
+
+## 每日回報
+
+| 指令 | 用途 |
+| --- | --- |
+| `/leave` | 退出每日回報。後續榜單會略過你，原有紀錄保留。 |
+| `/daily note:` | 公開登記一件完成事項。首次自動登記參與，同一天可以登記多件。曾退出者可加 `rejoin:True` 恢復。 |
+| `/goal add title:` | 公開登記待辦。可選填 `deadline`，格式為台灣時間 `HH:MM` 或 `YYYY-MM-DD HH:MM`，預設今天 22:00。 |
+| `/remove id:` | 用 ID（例如 `00000001`）移除自己的待辦或每日回報。要完成待辦，使用 `/daily note:… goal:00000001`。 |
+| `/my-summary` | 私下查看自己的待辦和完成紀錄。待辦會顯示編號與截止時間，`date:20261207` 可切換完成紀錄的日期。清單太長時會附文字檔。 |
+| `/leaderboard` | 按人分組，公開列出本串今天的完成紀錄與目前待辦，並顯示各筆 ID。可用 `page` 翻頁。 |
+| `/budget` | 私下查看本串這輪還剩幾則 @ 鳥聊天的額度。只有 @ 鳥聊天會扣額度。 |
+| `/bird-help` | 查看指令說明。 |
+| `/bird-settings time:22:00` | 管理員設定本串每天發布榜單的時間，使用台灣時間 24 小時制。 |
+| `/test-leaderboard` | 管理員私下預覽今天的自動榜單。加上 `sample:True` 可用虛構成員測試，包括零回報的情況。 |
+
+每個討論串共用一份 SQLite 資料庫，每日回報按 Discord 使用者 ID 記錄。指令的記錄、查詢和晚間摘要直接使用 SQLite。`/daily` 會把這次回報和本串近期的聊天片段交給模型，準備好後發布一則完整訊息。每日回報也可能被節錄到公開摘要。
+
+每日回報和待辦都存在同一張 `activity_records` 表，用同一種 ID：本串共用的流水號，一律顯示為 8 位數（例如 `00000001`），移除紀錄後也不重發。`/remove` 和 `/daily goal:` 都填這個 ID，開頭的 0 可省略，可從 `/my-summary` 或 `/leaderboard` 查到。升級時保留既有待辦的編號，舊回報會分配新短 ID，舊版資料表搬完後會刪除。
+
+有人用 `/daily` 或管理員設定發布時間後，每天會自動發布榜單，預設為台灣時間 22:00。榜單按人列出每筆回報和個人 Summary，當天零回報的參與者也會有一段 Summary，最後附上全體 Summary。啟用每日回報的討論串會停止主動插話。成員仍可 @ 鳥聊天，鳥會在準備回覆時顯示正在輸入。
+
+待辦在截止前兩小時會在討論串公開 @ 當事人一次。早上 11:00 按人公布到期和逾期待辦，晚間完成榜單發完後再另貼剩餘待辦。
+
+Bot 啟動時會向 Discord 註冊這些指令，請在 `.env` 指定的討論串執行。
+
+## 尚未使用追蹤的討論串
+
+每天台灣時間 **21:00**，情勒鳥在指定 Discord thread 公開 @ 曾在該串發言的人。鳥會在資料庫記下每人每天在串裡發了幾則訊息，點名名單直接從這份紀錄挑，不會回頭翻整串歷史，所以只會點到 Bot 上線後發過言的人。最近三天（台灣日期）至少發兩則且最活躍的前三人固定入選，再從其餘曾發言者抽約一半，每晚最多點名 10 人。
+
+每則點名和回嘴都由模型現寫。點名會參考當事人在近期聊天裡的文字、串裡的聊法和近期點名。對方沒有可接的梗時，模型會從這串的話題現想一句催促。模型出錯時，點名會在當晚的補跑時段內重試。
+
+只有被點名者可以按自己的 **回嘴**。送出後，成員的回嘴和鳥的回答會合成一則訊息發到同一串，能看該 thread 的人都能看到。每人每輪有三次回嘴機會，到隔天 21:00 換輪。
+
+每個討論串每輪預設有 **50 則 @ 鳥聊天**的額度，只有成員 @ 情勒鳥聊天會扣。`/daily` 接話、點名、回嘴、主動插話、榜單 Summary、待辦催促，以及額度用完和恢復時的通知都不扣。Codex 模式將上限、使用量和通知狀態保存於該討論串的 SQLite 資料庫，跟著 Codex 回報的額度視窗重置；OpenAI 模式在台灣時間午夜重置。聊天額度用完後，鳥會在串裡說一聲，之後不再回應 @，其他功能照常。Codex 帳號本身的額度用完時，所有功能改用固定的備用文字。模型生成失敗會歸還額度。
+
+模型的聊天上下文以台灣時間午夜切換，只採用當天的討論、引用和回嘴。當天訊息不到 24 則時，會用當天之前最近的訊息補到 24 則。歷史回報仍留在 SQLite，照常可用 `/my-summary` 查詢。晚上 21:00 到 22:00 之間啟動會補跑當晚尚未完成的點名。
+
+## 在 thread 裡叫鳥
+
+- 直接打 `@情勒鳥 @成員`，可以再補一句要吐槽的事。
+- 也可以回覆對方那則訊息，再在回覆裡打 `@情勒鳥`，鳥會讀那則。認真提問會得到十句以內的專業回答，可問架構、日文、微積分或程式。閒聊或起鬨時，鳥會接一句吐槽。
+- 鳥也會自己看這串的話題，有明確的梗才插話。主動判斷最多每兩分鐘一次，插話成功後休息 15 分鐘。手動標註可以在休息期間使用。
+
+## 安裝
+
+1. 到 [Discord Developer Portal](https://discord.com/developers/applications) 建立 Application 與 Bot。在 Bot 頁啟用 **Message Content Intent**，並取得 Bot Token。
+2. 用伺服器安裝連結邀請 Bot。目標 thread 需要 **View Channel**、**Read Message History**、**Send Messages in Threads**。私密 thread 另需把 Bot 加進去。 [Discord Thread 權限](https://docs.discord.com/developers/topics/threads)
+3. 在 Discord 開啟開發者模式，對目標 thread 按右鍵複製 ID。
+4. 用 Node.js 24 或更新版本，在專案目錄執行下列 PowerShell 指令。
+
+```powershell
+npm.cmd install
+Copy-Item .env.example .env
+```
+
+在 `.env` 填入 `DISCORD_TOKEN` 和 `DISCORD_THREAD_ID`。多個討論串 ID 用逗號分隔，可來自不同伺服器。每個伺服器都要安裝同一隻 Bot，並讓它能讀取和發文到指定討論串。
+
+```dotenv
+DISCORD_THREAD_ID=123456789012345678,234567890123456789
+```
+
+修改 `.env` 後重新啟動 Bot。正式常駐時請執行單一實例並保留 `data/`。
+
+## 用你的 Codex 額度
+
+預設 `BIRD_BACKEND=codex`。在要常駐執行 Bot 的機器上安裝 Codex CLI，使用同一個 OS 使用者帳號執行 `codex login` 並選擇 ChatGPT 登入。確認 `codex login status` 顯示 ChatGPT 登入後，執行 `npm.cmd start`。若 CLI 不在 PATH，也可在 `.env` 用 `CODEX_BIN` 指定原生執行檔路徑。 [Codex 驗證](https://learn.chatgpt.com/docs/auth) · [Codex 非互動模式](https://learn.chatgpt.com/docs/non-interactive-mode)
+
+`BIRD_BACKEND=openai` 使用獨立的 OpenAI API 額度，需設定 `OPENAI_API_KEY`。
+
+SQLite 會保存當天串裡的成員訊息和鳥的回覆，讓鳥嗆人時能翻當事人今天跟鳥說過的話、他在串裡的其他發言和當天的 /daily 回報。只保留台灣時間當天，午夜後自動刪除；成員在 Discord 刪除或編輯訊息時會同步刪除或更新。模型會收到抽樣的 thread 文字及需要處理的回報或回嘴內容。請先在 thread 告知成員。SQLite 會保存選中者、點名台詞與回嘴對話。
+
+## 專案結構
+
+```
+src/
+  bot.mjs              進入點：連上 Discord、處理事件、排程（點名、榜單、待辦公告）
+  config.mjs           讀取 .env 並檢查必填設定
+  commands.mjs         斜線指令的定義與回應（/daily、/goal、/remove…）
+  leaderboard.mjs      晚間榜單的排程時間與排版
+  goals.mjs            待辦截止時間與待辦公告排版
+  chat.mjs             把 Discord 訊息整理成給模型的聊天素材、挑點名名單
+  ids.mjs              紀錄 ID 的 8 位數格式
+  time.mjs             台灣時間的日期與點名輪次
+  db/                  所有讀寫 SQLite 的程式
+    index.mjs          打開每個討論串的資料庫，組出各區的 store
+    schema.mjs         資料表版本與升級（舊資料搬移）
+    checkins.mjs       成員、每日回報、待辦、榜單時間
+    posts.mjs          排程發文的發送進度
+    rollcall.mjs       點名名單、台詞、回嘴、發言紀錄
+    budget.mjs         @ 聊天額度與 Codex 額度視窗
+    chatlog.mjs        當天聊天紀錄
+  model/               呼叫模型
+    bird.mjs           Codex CLI 或 OpenAI API，額度扣除與輸出清理
+    codex.mjs          Codex CLI 執行與額度查詢
+  persona/             情勒鳥的人設與文案
+    character.mjs      身分、說話方式、幽默感、互嘴分寸、輸出規則、自我介紹用的事實
+    tasks.mjs          各情境的指示（點名、回嘴、被 @、榜單、待辦催促…）
+    lines.mjs          不經模型的固定文案與備用文字
+    index.mjs          把上面組成送給模型的完整指示
+test/                  測試，執行 npm.cmd test
+docs/                  ER 圖
+```
+
+要調整情勒鳥的個性或說話方式，改 `src/persona/`；要改資料表，改 `src/db/` 並在 `schema.mjs` 加升級步驟。
+
+## 資料庫結構
+
+資料表與關聯見 [docs/database-er.md](docs/database-er.md)。
+
+## 本機驗證
+
+`npm.cmd test` 可驗證時區、聊天採樣、抽籤、額度和模型接線，無需 Token 或 API key。

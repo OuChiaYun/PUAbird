@@ -1,0 +1,56 @@
+// The evening leaderboard: when it is due and how its pages are laid out.
+import { escapeMarkdown } from 'discord.js';
+import { formatId } from './ids.mjs';
+import { overallSummaryFallback, summaryTip } from './persona/lines.mjs';
+
+export function preview(value, length) {
+  return escapeMarkdown(value.replace(/\s+/g, ' ').slice(0, length));
+}
+
+export function scheduledLeaderboardDay(now, today, time) {
+  const [hour, minute] = time.split(':').map(Number);
+  const scheduled = today + (hour * 60 + minute) * 60_000;
+  const day = now >= scheduled ? today : today - 86_400_000;
+  return now - (scheduled + day - today) < 3_600_000 ? day : null;
+}
+
+export async function buildDailyLeaderboard(rows, bird, heading = '今天完成了什麼') {
+  const groups = new Map();
+  for (const row of rows) {
+    if (!groups.has(row.owner)) groups.set(row.owner, []);
+    if (row.note != null) groups.get(row.owner).push(row);
+  }
+  const total = rows.filter(row => row.note != null).length;
+  const members = [...groups];
+  const summaries = [];
+  for (let index = 0; index < members.length; index += 4) {
+    const batch = members.slice(index, index + 4);
+    summaries.push(...await Promise.all(batch.map(async ([owner, entries]) => {
+      const records = [...new Set(entries.map(entry => entry.note.replace(/\s+/g, ' ').trim()))];
+      const line = await bird('榜單成員總結', { records }).catch(() => null);
+      const label = /^\d{17,20}$/.test(owner) ? `<@${owner}>` : escapeMarkdown(owner);
+      return { label, entries, records, summary: line || summaryTip(records) };
+    })));
+  }
+  const pages = [`**${heading}｜${total} 筆回報**`];
+  const append = (section, continuation = '') => {
+    const last = pages.length - 1;
+    if (pages[last].length + section.length + 1 > 2000) pages.push(continuation + section.trimStart());
+    else pages[last] += `\n${section}`;
+  };
+  const lineForEntry = entry =>
+    `- ${preview(entry.note, 250)}${entry.record_id ? `（ID ${formatId(entry.record_id)}）` : ''}`;
+  for (const { label, entries, summary } of summaries) {
+    const title = `**${label}｜${entries.length} 筆**`;
+    const [first, ...rest] = entries;
+    const continuation = `**${label}（續）**\n`;
+    append(`\n${title}\n${first ? lineForEntry(first) : '- 今天沒有回報。'}`);
+    for (const entry of rest) append(lineForEntry(entry), continuation);
+    append(`**Summary**：${summary}`, continuation);
+  }
+  const overall = members.length ? await bird('榜單全體總結', {
+    summaries: summaries.map(member => ({ records: member.records, summary: member.summary })),
+  }).catch(() => null) : null;
+  append(`\n**全體 Summary**\n${overall || overallSummaryFallback(total)}`);
+  return pages;
+}

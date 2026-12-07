@@ -1,0 +1,194 @@
+// Slash commands for daily reports and goals, and how each one answers.
+import { escapeMarkdown, InteractionContextType, MessageFlags, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
+import { completionsPerPage } from './db/checkins.mjs';
+import { goalDeadline, goalLine, morningGoalTime } from './goals.mjs';
+import { formatId, parseId } from './ids.mjs';
+import { preview } from './leaderboard.mjs';
+import { checkinQuip } from './persona/lines.mjs';
+
+const completionPageOption = option => option.setName('page').setDescription('頁碼，每頁 5 筆')
+  .setMinValue(1).setMaxValue(1000000);
+
+export const checkinCommands = [
+  new SlashCommandBuilder().setName('leave').setDescription('退出這個討論串的每日回報與排行'),
+  new SlashCommandBuilder().setName('daily').setDescription('公開登記一件完成事項')
+    .addStringOption(option => option.setName('note').setDescription('今天做了什麼，原文和鳥的回覆都會公開')
+      .setRequired(true).setMaxLength(250))
+    .addBooleanOption(option => option.setName('rejoin').setDescription('曾退出時，設為 True 可恢復參與'))
+    .addStringOption(option => option.setName('goal').setDescription('完成的待辦 ID，例如 00000001，可選填')
+      .setMinLength(1).setMaxLength(9)),
+  new SlashCommandBuilder().setName('goal').setDescription('登記自己的待辦')
+    .addSubcommand(command => command.setName('add').setDescription('登記一件預計完成的事')
+      .addStringOption(option => option.setName('title').setDescription('預計要完成的事')
+        .setRequired(true).setMaxLength(120))
+      .addStringOption(option => option.setName('deadline').setDescription('台灣時間 HH:MM 或 YYYY-MM-DD HH:MM，預設今天 22:00')
+        .setMaxLength(16))),
+  new SlashCommandBuilder().setName('remove').setDescription('用 ID 移除自己的每日回報或待辦')
+    .addStringOption(option => option.setName('id').setDescription('回報或待辦旁顯示的 ID，例如 00000001')
+      .setRequired(true).setMinLength(1).setMaxLength(9)),
+  new SlashCommandBuilder().setName('my-summary').setDescription('私下查看自己的待辦與每日回報')
+    .addStringOption(option => option.setName('date').setDescription('日期 YYYYMMDD，例如 20261207。預設今天（台灣時間）')
+      .setMinLength(8).setMaxLength(8)),
+  new SlashCommandBuilder().setName('leaderboard').setDescription('按人公開列出今天的完成紀錄和目前的待辦')
+    .addIntegerOption(completionPageOption),
+  new SlashCommandBuilder().setName('test-leaderboard').setDescription('私下預覽每天自動發布的榜單')
+    .addBooleanOption(option => option.setName('sample').setDescription('用兩位虛構成員測試')),
+  new SlashCommandBuilder().setName('budget').setDescription('查詢本串還剩幾則 @情勒鳥 聊天額度'),
+  new SlashCommandBuilder().setName('bird-settings').setDescription('設定本串每日榜單時間')
+    .addStringOption(option => option.setName('time').setDescription('台灣時間 HH:MM，例如 22:00')
+      .setRequired(true).setMinLength(5).setMaxLength(5)),
+  new SlashCommandBuilder().setName('bird-help').setDescription('查看情勒鳥的用途和指令'),
+].map(command => command.setContexts(InteractionContextType.Guild));
+
+function validDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value;
+}
+
+function goalDue(goal, now) {
+  const deadline = new Date(goal.due + 8 * 3_600_000).toISOString().slice(0, 16).replace('T', ' ');
+  return `${goalLine(goal)}｜截止 ${deadline}${goal.due <= now ? '（已逾期）' : ''}`;
+}
+
+function quote(value) {
+  return escapeMarkdown(value).split('\n').map(line => `> ${line}`).join('\n');
+}
+
+export async function handleCheckinCommand(interaction, checkins, day, dailyReply) {
+  const { options, commandName, user } = interaction;
+  const respond = content => interaction.reply({ content, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+  const publicPost = content => ({ content, flags: MessageFlags.SuppressEmbeds, allowedMentions: { parse: [] } });
+  if (commandName === 'bird-help') {
+    return respond([
+      '- `/daily note:` 公開回報完成事項，首次使用會自動登記。',
+      '- `/goal add title:` 登記待辦，預設今天 22:00 截止。完成後用 `/daily goal:` 附上編號。',
+      '- `/leave` 退出每日回報。要恢復參與，用 `/daily` 並把 `rejoin` 設為 True。',
+      '- `/remove id:` 移除自己的待辦或每日回報。',
+      '- `/leaderboard` 按人公開列出今天的完成紀錄和待辦。',
+      '- `/my-summary` 私下看自己的待辦與完成清單，可選填完成回報的日期。',
+      '- `/budget` 查剩餘的 @ 鳥聊天額度。只有 @ 鳥聊天會扣額度。',
+      '- `/bird-settings time:` 設定每日榜單時間（管理員）。',
+      '- `/test-leaderboard` 私下預覽每日榜單（管理員）。',
+      '',
+      `台灣時間 ${morningGoalTime} 公布今日待辦，**${checkins.leaderboardTime()}** 發布晚間榜單和剩餘待辦。截止前兩小時公開提醒。`,
+    ].join('\n'));
+  }
+  if (commandName === 'leave') {
+    return respond(checkins.leave(user.id)
+      ? '你已退出本串的每日回報，之後的榜單會略過你。要回來時，用 /daily 並把 rejoin 設為 True。'
+      : '你目前沒有加入本串的每日回報。');
+  }
+  if (commandName === 'goal') {
+    if (options.getSubcommand() !== 'add') return respond('要移除待辦，請改用 /remove id:待辦的 ID。');
+    const title = options.getString('title', true).trim();
+    const deadline = goalDeadline(options.getString('deadline'), day, interaction.createdTimestamp);
+    if (!title || deadline === null) {
+      return respond('請填寫目標名稱和未來的截止時間。格式為 HH:MM 或 YYYY-MM-DD HH:MM，省略時預設今天 22:00。');
+    }
+    const { optedOut, recordId: id } = checkins.addGoal(user.id, title, deadline, interaction.id);
+    if (optedOut) return respond('你已退出本串的每日回報。請先用 /daily 並將 rejoin 設為 True 恢復參與。');
+    if (id === null) return respond('這次待辦已處理，請用 /my-summary 查看自己的待辦。');
+    return interaction.reply(publicPost(`**<@${user.id}> 新增待辦**\n${goalLine({ id, title })}｜截止 <t:${Math.floor(deadline / 1000)}:f>\n-# 可用 /remove id:${formatId(id)} 移除。`));
+  }
+  if (commandName === 'daily') {
+    const note = options.getString('note', true).trim();
+    if (!note) return respond('請填寫今天做了什麼。');
+    const goalInput = options.getString('goal');
+    const goal = goalInput == null ? null : parseId(goalInput);
+    if (goalInput != null && goal === null) return respond('待辦 ID 請填 8 位數字，例如 00000001。');
+    const saved = checkins.checkin(user.id, day, note, interaction.id, options.getBoolean('rejoin') === true, goal);
+    if (saved.optedOut) return respond('你已退出本串的每日回報。要重新加入，請用 /daily 並把 rejoin 設為 True。');
+    if (saved.invalidGoal) return respond('找不到這筆還沒完成的目標。請確認編號，或省略 goal 直接回報。');
+    if (!saved.changes) return respond('這次回報已處理，請用 /my-summary 查看自己的紀錄。');
+    const completedGoal = goal === null ? '' : `｜完成待辦（ID ${formatId(goal)}）`;
+    const entry = `**<@${user.id}> 的每日進度${completedGoal}**\n${quote(note)}\n-# ID ${formatId(saved.recordId)}`;
+    if (!dailyReply) return interaction.reply(publicPost(entry));
+    // A defer only shows Discord's loading state. The final post is published once.
+    await interaction.deferReply();
+    let line;
+    try {
+      line = await dailyReply(note);
+    } catch (error) {
+      console.error('每日回報接話失敗', error.code ?? error.message);
+    }
+    const quip = checkins.joined(user.id) ? line || checkinQuip(note) : '';
+    return interaction.editReply(publicPost([entry, quip].filter(Boolean).join('\n\n')));
+  }
+  if (commandName === 'remove') {
+    const id = parseId(options.getString('id', true));
+    if (id === null) return respond('請填紀錄旁的 8 位數 ID，例如 00000001。');
+    const removed = checkins.removeRecord(user.id, id);
+    return respond(removed ? `已移除${removed}（ID ${formatId(id)}）。` : '找不到你可以移除的紀錄，請確認 ID。');
+  }
+  if (commandName === 'leaderboard' || commandName === 'my-summary') {
+    const personal = commandName === 'my-summary';
+    const page = personal ? 1 : options.getInteger('page') ?? 1;
+    const dateInput = personal ? options.getString('date') : null;
+    const date = dateInput?.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
+    if (dateInput && (!/^\d{8}$/.test(dateInput) || !validDate(date))) return respond('請輸入有效日期（例如 20261207）。');
+    const selectedDay = date ? Date.parse(`${date}T00:00:00+08:00`) : day;
+    const rows = checkins.completions(selectedDay, page, personal ? user.id : null);
+    const send = personal ? respond : content => interaction.reply(publicPost(content));
+    if (!personal && !rows.length) {
+      return send(page > 1 ? '這一頁沒有完成紀錄。' : '這個討論串今天還沒有完成紀錄。');
+    }
+    const { total, pending_total: pendingTotal, row_count: rowCount } =
+      rows[0] ?? { total: 0, pending_total: 0, row_count: 0 };
+    const pages = Math.ceil(rowCount / completionsPerPage);
+    const heading = personal ? `我${date ?? '今天'}完成了什麼` : '今日完成紀錄與待辦';
+    const counts = personal ? `共 ${total} 筆` : `完成 ${total} 筆、待辦 ${pendingTotal} 件`;
+    const lines = [`**${heading}（台灣時間）｜${counts}**`];
+    if (!rows.length) lines.push('沒有完成紀錄。');
+    let owner;
+    for (const row of rows) {
+      if (!personal && owner !== row.owner) {
+        owner = row.owner;
+        lines.push('', `**<@${owner}>**${row.owner_row > 1 ? '（續）' : ''}`);
+      }
+      if (row.kind === 'goal') {
+        lines.push(`- **待辦** ${goalDue({ id: row.record_id, title: row.note, due: row.due }, interaction.createdTimestamp)}`);
+      } else if (row.note === null) {
+        lines.push('- 今天沒有回報（0 筆）。');
+      } else {
+        lines.push(`- ${personal ? '' : '**完成** '}${preview(row.note, 96)}（ID ${formatId(row.record_id)}）`);
+      }
+    }
+    const pendingGoals = personal ? checkins.goals.forOwner(user.id) : [];
+    if (personal) {
+      lines.push('', `**我目前的待辦｜共 ${pendingGoals.length} 件**`);
+      for (const goal of pendingGoals) {
+        lines.push(`- ${goalDue(goal, interaction.createdTimestamp)}`);
+      }
+      if (!pendingGoals.length) lines.push('目前沒有待辦事項。');
+      if (rows.length || pendingGoals.length) lines.push('', '移除紀錄時，用 /remove 並填入該筆的 ID。');
+    }
+    if (!personal && pages > 1) {
+      lines.push('', `第 ${page} / ${pages} 頁。${page < pages
+        ? ` 用 /leaderboard page:${page + 1} 看下一頁。` : ''}`);
+    }
+    const content = lines.join('\n');
+    if (personal && content.length > 2000) {
+      return interaction.reply({
+        content: `${heading}｜共 ${total} 筆。另有 ${pendingGoals.length} 件待辦，完整清單在附件。`,
+        flags: MessageFlags.Ephemeral,
+        files: [{ attachment: Buffer.from(content, 'utf8'), name: 'my-summary.txt' }],
+      });
+    }
+    return send(content);
+  }
+  if (commandName === 'bird-settings') {
+    if (!canManageLeaderboard(interaction)) {
+      return respond('需要管理討論串或管理伺服器權限。');
+    }
+    const time = options.getString('time', true);
+    if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) return respond('請用 24 小時格式 HH:MM，例如 22:00。');
+    checkins.setLeaderboardTime(time);
+    return respond(`本串每日榜單將在台灣時間 **${time}** 發布。`);
+  }
+}
+
+export function canManageLeaderboard(interaction) {
+  const permissions = interaction.memberPermissions;
+  return permissions?.has(PermissionFlagsBits.ManageThreads) || permissions?.has(PermissionFlagsBits.ManageGuild);
+}

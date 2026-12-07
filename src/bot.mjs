@@ -1,0 +1,593 @@
+// Entry point: connects to Discord, routes events and runs the timers. The database lives in
+// db/, PUAbird's character and fixed lines in persona/, model calls in model/.
+import { createHash } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import {
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, Client, Events, escapeMarkdown,
+  GatewayIntentBits, MessageFlags, MessageType, ModalBuilder, Partials, TextInputBuilder, TextInputStyle,
+} from 'discord.js';
+import { chatWindow, roastRequest, selectMembers, threadContext } from './chat.mjs';
+import { canManageLeaderboard, checkinCommands, handleCheckinCommand } from './commands.mjs';
+import { backend, channelIds, codexBin, key, model, token } from './config.mjs';
+import { MESSAGE_LIMIT } from './db/budget.mjs';
+import { openState } from './db/index.mjs';
+import { LIMIT } from './db/rollcall.mjs';
+import { goalBoard, goalLine, morningGoalTime, reminderKey } from './goals.mjs';
+import { buildDailyLeaderboard, scheduledLeaderboardDay } from './leaderboard.mjs';
+import { BUDGETED_TASK, createBird, generateWithBudget, parseMentionReply } from './model/bird.mjs';
+import { createCodexLimitsReader, createCodexRunner } from './model/codex.mjs';
+import { selfDescription } from './persona/character.mjs';
+import { blockedNotice, codexNotice, goalReminderFallback } from './persona/lines.mjs';
+import { DAY, roundAt, taipeiDayAt } from './time.mjs';
+
+mkdirSync('data', { recursive: true });
+const threads = new Map([...new Set(channelIds)].map(channelId => [channelId, {
+  state: openState(`data/${channelId}.sqlite`),
+  pending: new Set(),
+  manualRoasts: new Set(),
+  running: false,
+  goalsRunning: false,
+  scanning: false,
+  nextScanAt: 0,
+}]));
+const bird = createBird({ backend, key, model,
+  runCodex: backend === 'codex' ? createCodexRunner({ bin: codexBin }) : undefined,
+});
+const replyBackend = {
+  codex: 'Codex CLI，使用 ChatGPT 登入。',
+  openai: 'OpenAI Responses API。',
+}[backend];
+const readCodexLimits = backend === 'codex' ? createCodexLimitsReader({ bin: codexBin }) : null;
+const activeCodexGenerations = new Map();
+const client = new Client({
+  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent],
+  // Delete and edit events also arrive for messages sent before the bot started.
+  partials: [Partials.Message],
+});
+const noMentions = { parse: [] };
+const retryWindow = 60 * 60 * 1000;
+const minute = 60_000;
+
+// The budget counts only @ chat (BUDGETED_TASK). `blocked` means the Codex account itself is
+// out of quota, so no model call can succeed and every feature falls back to fixed text.
+function modelBudget(state, now = Date.now()) {
+  const codex = readCodexLimits ? state.codexBudget.get() : null;
+  const key = codex?.budget_key ?? taipeiDayAt(now);
+  const limit = codex?.reply_limit ?? MESSAGE_LIMIT;
+  const blocked = Boolean(codex?.blocked);
+  const remaining = blocked ? 0 : state.budget.remaining(key, limit);
+  const chat = codex?.announced_dead ? 0 : remaining;
+  return { codex, key, limit, blocked, remaining, chat };
+}
+
+async function generateReply(state, task, context) {
+  const now = Date.now();
+  const { blocked, chat, key, limit } = modelBudget(state, now);
+  if (blocked) return null;
+  if (task !== BUDGETED_TASK) return bird(task, context);
+  if (!chat) return null;
+  if (!readCodexLimits) return generateWithBudget(state.budget, bird, task, context, now, key, limit);
+  activeCodexGenerations.set(state, (activeCodexGenerations.get(state) ?? 0) + 1);
+  try {
+    return await generateWithBudget(state.budget, bird, task, context, now, key, limit);
+  } finally {
+    const count = activeCodexGenerations.get(state) - 1;
+    if (count) activeCodexGenerations.set(state, count);
+    else activeCodexGenerations.delete(state);
+  }
+}
+
+async function notifyCodexStatus() {
+  for (const [channelId, { state }] of threads) {
+    const { codex, remaining } = modelBudget(state);
+    const dead = codex.notice_text ? !codex.announced_dead : remaining === 0;
+    if ((!codex.notice_text && dead === Boolean(codex.announced_dead)) || (dead && activeCodexGenerations.has(state))) continue;
+    try {
+      const channel = await client.channels.fetch(channelId);
+      const current = modelBudget(state);
+      if (!channel?.isThread() || (!codex.notice_text && dead !== (current.remaining === 0)) ||
+        (dead && activeCodexGenerations.has(state))) continue;
+      const nonce = createHash('sha256').update(`codex-notice:${channelId}:${codex.notices}`).digest('hex').slice(0, 24);
+      let content = codex.notice_text;
+      if (!content) {
+        const fallback = codexNotice(dead, codex.notices, codex.blocked);
+        const line = codex.blocked ? null : await bird(dead ? '額度死亡通知' : '額度復活通知', {
+          limit: codex.reply_limit, previousNotices: codex.notices,
+        }).catch(() => null);
+        content = state.codexBudget.prepareNotice(line || fallback);
+      }
+      await channel.send({
+        content,
+        allowedMentions: noMentions, nonce, enforceNonce: true,
+      });
+      state.codexBudget.markNotice(dead);
+    } catch (error) {
+      console.error(`討論串 ${channelId} 無法發送 Codex 額度通知`, error.code ?? error.message);
+    }
+  }
+}
+
+let nextCodexCheck = 0;
+let checkingCodex = false;
+async function monitorCodexBudget() {
+  if (checkingCodex || !client.isReady()) return;
+  checkingCodex = true;
+  try {
+    await notifyCodexStatus();
+    if (Date.now() >= nextCodexCheck) {
+      nextCodexCheck = Date.now() + minute;
+      try {
+        const snapshot = await readCodexLimits();
+        for (const { state } of threads.values()) state.codexBudget.sync(snapshot);
+      } catch (error) {
+        console.error('無法查詢 Codex 額度，沿用上一次狀態', error.message);
+      }
+      await notifyCodexStatus();
+    }
+  } finally {
+    checkingCodex = false;
+  }
+}
+
+// Recent member messages for the model: today's, or the latest earlier ones when today is quiet.
+// The model reads at most 24 of them, so one page of 50 is enough.
+async function recentMessages(channel, before) {
+  const page = await channel.messages.fetch({ limit: 50, cache: false, ...(before ? { before } : {}) });
+  return [...page.values()];
+}
+
+// Today's material about one member for the model: their exchanges with the bird, their other
+// messages and their /daily reports. Only today is stored, see chatlog.mjs.
+function aboutMember(state, userId, now, exclude) {
+  const day = taipeiDayAt(now);
+  return {
+    ...state.chat.about(userId, day, exclude),
+    reports: state.checkins.completions(day, 1, userId).map(row => row.note).filter(Boolean),
+  };
+}
+
+function recordBirdReply(state, sent, replyTo, content) {
+  state.chat.recordBird({
+    id: sent.id, botId: client.user.id, day: taipeiDayAt(sent.createdTimestamp),
+    at: sent.createdTimestamp, content, replyTo,
+  });
+}
+
+async function chatContext(channel, now, before) {
+  return chatWindow(await recentMessages(channel, before), taipeiDayAt(now));
+}
+
+function replyButton(round, userId) {
+  return new ActionRowBuilder().addComponents(new ButtonBuilder()
+    .setCustomId(`bird:reply:${round}:${userId}`).setLabel('回嘴').setStyle(ButtonStyle.Primary));
+}
+
+async function rollCall(channelId, thread) {
+  const { state } = thread;
+  const now = Date.now();
+  if (thread.running || !client.isReady()) return;
+  if (state.checkins.tracking()) {
+    const day = scheduledLeaderboardDay(now, taipeiDayAt(now), state.checkins.leaderboardTime());
+    if (day !== null) await publishLeaderboard(channelId, thread, day);
+    return;
+  }
+  const round = roundAt(now);
+  if (now - round >= retryWindow || state.rollCall.done(round)) return;
+  thread.running = true;
+  try {
+    const channel = await client.channels.fetch(channelId);
+    if (!channel?.isThread()) throw new Error('請指定 Discord thread 的 ID');
+    // Members come from speaker_activity in SQLite. Discord is read only for the latest chat,
+    // up to the 21:00 boundary even on a retry.
+    const participants = state.rollCall.roster(round) ?? state.rollCall.setRoster(round, selectMembers(state.rollCall.speakerCounts(round)));
+    const context = await chatContext(channel, now, (BigInt(round - 1420070400000) << 22n).toString());
+    let failures = 0;
+    for (const userId of participants) {
+      if (roundAt() !== round) return;
+      try {
+        let call = state.rollCall.get(round, userId);
+        if (call?.posted) continue;
+        if (!call) {
+          const line = await generateReply(state, '點名', {
+            target: aboutMember(state, userId, now),
+            thread: threadContext(context, userId),
+            recentOpenings: state.rollCall.recentOpenings(round),
+          });
+          if (!line) return;
+          state.rollCall.add(round, userId, line);
+          call = state.rollCall.get(round, userId);
+        }
+        const nonce = createHash('sha256').update(`${channelId}:${round}:${userId}`).digest('hex').slice(0, 24);
+        if (roundAt() !== round) return;
+        await channel.send({
+          content: `<@${userId}> ${call.line}`,
+          components: [replyButton(round, userId)],
+          allowedMentions: { parse: [], users: [userId] },
+          nonce,
+          enforceNonce: true,
+        });
+        state.rollCall.posted(round, userId);
+      } catch (error) {
+        failures++;
+        console.error(`討論串 ${channelId} 有一則點名稍後重試`, error.code ?? error.message);
+      }
+    }
+    if (!failures) {
+      state.rollCall.finish(round);
+      state.budget.prune(round - DAY);
+      console.log(`討論串 ${channelId} 點名完成，共 ${participants.length} 人`);
+    }
+  } catch (error) {
+    console.error(`討論串 ${channelId} 晚點名失敗，稍後重試`, error.code ?? error.message);
+  } finally {
+    thread.running = false;
+  }
+}
+
+async function publishLeaderboard(channelId, thread, day) {
+  const { state } = thread;
+  const { posts } = state.checkins;
+  const key = `leaderboard:${day}`;
+  let run = posts.get(key);
+  if (run && run.sent >= run.pages.length) return;
+  thread.running = true;
+  try {
+    const channel = await client.channels.fetch(channelId);
+    if (!channel?.isThread()) throw new Error('請指定 Discord thread 的 ID');
+    if (!run) {
+      const date = new Date(day + 8 * 3_600_000).toISOString().slice(0, 10);
+      const pages = await buildDailyLeaderboard(state.checkins.leaderboardRows(day),
+        (task, context) => generateReply(state, task, context), `${date} 完成榜單`);
+      pages.push(...goalBoard(state.checkins.goals.list(), '今晚還沒完成的待辦', Date.now()));
+      posts.save(key, pages);
+      run = posts.get(key);
+    }
+    for (let index = run.sent; index < run.pages.length; index++) {
+      const nonce = createHash('sha256').update(`leaderboard:${channelId}:${day}:${index}`).digest('hex').slice(0, 24);
+      await channel.send({
+        content: run.pages[index], nonce, enforceNonce: true,
+        allowedMentions: noMentions, flags: MessageFlags.SuppressEmbeds,
+      });
+      posts.advance(key, index + 1);
+    }
+  } catch (error) {
+    console.error(`討論串 ${channelId} 每日榜單發送失敗，稍後重試`, error.code ?? error.message);
+  } finally {
+    thread.running = false;
+  }
+}
+
+async function publishGoalAnnouncements(channelId, thread) {
+  if (thread.goalsRunning || !client.isReady() || !thread.state.checkins.tracking()) return;
+  const now = Date.now();
+  const today = taipeiDayAt(now);
+  const { goals, posts } = thread.state.checkins;
+  const morningDay = scheduledLeaderboardDay(now, today, morningGoalTime);
+  const morningKey = morningDay === null ? null : `morning:${morningDay}`;
+  const morningRun = morningKey ? posts.get(morningKey) : null;
+  const morningPending = morningKey && (!morningRun || morningRun.sent < morningRun.pages.length);
+  const reminders = goals.needingReminder(now);
+  if (!morningPending && !reminders.length) return;
+  thread.goalsRunning = true;
+  try {
+    const channel = await client.channels.fetch(channelId);
+    if (!channel?.isThread()) return;
+    const send = async (key, index, content, mentions = noMentions) => {
+      const nonce = createHash('sha256').update(`goal:${channelId}:${key}:${index}`).digest('hex').slice(0, 24);
+      await channel.send({ content, nonce, enforceNonce: true, allowedMentions: mentions, flags: MessageFlags.SuppressEmbeds });
+      posts.advance(key, index + 1);
+    };
+    if (morningPending) {
+      if (!morningRun) posts.save(morningKey, goalBoard(goals.forMorning(morningDay), '今天要做的事', Date.now()));
+      const run = morningRun ?? posts.get(morningKey);
+      for (let index = run.sent; index < run.pages.length; index++) {
+        await send(morningKey, index, run.pages[index]);
+      }
+    }
+    for (const goal of reminders) {
+      if (!goals.pendingGoal(goal.id) || goal.due <= Date.now()) continue;
+      const key = reminderKey(goal.id);
+      try {
+        if (!posts.get(key)) {
+          const minutesLeft = Math.max(1, Math.ceil((goal.due - Date.now()) / minute));
+          const line = await generateReply(thread.state, '公開待辦催促', { title: goal.title, minutesLeft })
+            .catch(() => null);
+          posts.save(key, [`**<@${goal.owner}> 的待辦提醒**\n${goalLine(goal)}｜截止 <t:${Math.floor(goal.due / 1000)}:R>\n\n${line || goalReminderFallback}`]);
+        }
+        if (goals.pendingGoal(goal.id) && goal.due > Date.now()) {
+          await send(key, 0, posts.get(key).pages[0], { parse: [], users: [goal.owner] });
+        }
+      } catch (error) {
+        console.error(`討論串 ${channelId} 無法發送目標 #${goal.id} 的提醒`, error.code ?? error.message);
+      }
+    }
+  } catch (error) {
+    console.error(`討論串 ${channelId} 無法發送待辦公告`, error.code ?? error.message);
+  } finally {
+    thread.goalsRunning = false;
+  }
+}
+
+async function handleInteraction(interaction) {
+  const thread = threads.get(interaction.channelId);
+  if (interaction.isChatInputCommand() && checkinCommands.some(command => command.name === interaction.commandName)) {
+    if (!thread || !interaction.channel?.isThread()) {
+      return interaction.reply({ content: '請在已設定的 PUAbird 討論串使用此指令。', flags: MessageFlags.Ephemeral });
+    }
+    const day = taipeiDayAt(interaction.createdTimestamp);
+    if (interaction.commandName === 'budget') {
+      const { codex, limit, remaining, blocked } = modelBudget(thread.state, interaction.createdTimestamp);
+      const reset = !codex ? '台灣時間午夜重置。' : codex.reset_at
+        ? `依 Codex 額度視窗重置，下次檢查點 <t:${Math.floor(codex.reset_at / 1000)}:R>。`
+        : '等 Codex 回報額度重置時間。';
+      return interaction.reply({
+        content: blocked ? blockedNotice : `本串這輪還剩 **${remaining} / ${limit} 則** @情勒鳥 聊天額度。${reset}
+-# 只有 @ 鳥聊天會扣額度；/daily、點名、回嘴、榜單和待辦提醒都不扣。`,
+        flags: MessageFlags.Ephemeral,
+      });
+    }
+    if (interaction.commandName === 'test-leaderboard') {
+      if (!canManageLeaderboard(interaction)) {
+        return interaction.reply({ content: '需要管理討論串或管理伺服器權限。', flags: MessageFlags.Ephemeral });
+      }
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const sample = interaction.options.getBoolean('sample');
+      const rows = sample ? [
+        { owner: '阿巴（測試）', note: '修完登入 bug，Windows 的登入測試全過。' },
+        { owner: '阿巴（測試）', note: '補了三個 CSV 匯出測試。' },
+        { owner: '阿凱（測試）', note: '關了十個 issue，剩一個在等重現步驟。' },
+        { owner: '小林（測試）', note: null },
+      ] : thread.state.checkins.leaderboardRows(day);
+      const pages = await buildDailyLeaderboard(rows,
+        (task, context) => generateReply(thread.state, task, context), '每日榜單預覽');
+      if (!sample) {
+        pages.push(...goalBoard(thread.state.checkins.goals.list(), '今晚還沒完成的待辦', Date.now()));
+      }
+      const [first, ...rest] = pages;
+      await interaction.editReply({ content: first, allowedMentions: noMentions, flags: MessageFlags.SuppressEmbeds });
+      for (const content of rest) {
+        await interaction.followUp({ content, allowedMentions: noMentions,
+          flags: MessageFlags.Ephemeral | MessageFlags.SuppressEmbeds });
+      }
+      return;
+    }
+    return handleCheckinCommand(interaction, thread.state.checkins, day, async note => {
+      const context = await chatContext(interaction.channel, interaction.createdTimestamp).catch(() => []);
+      return generateReply(thread.state, '每日回報接話', {
+        target: aboutMember(thread.state, interaction.user.id, interaction.createdTimestamp),
+        note,
+        date: new Date(day + 8 * 3_600_000).toISOString().slice(0, 10),
+        thread: threadContext(context, interaction.user.id),
+      });
+    });
+  }
+  if (!thread || !(interaction.isButton() || interaction.isModalSubmit())) return;
+  const { state, pending } = thread;
+  const match = /^bird:(reply|submit):(\d{13}):(\d{17,20})$/.exec(interaction.customId);
+  if (!match) return;
+  const [, action, roundId, userId] = match;
+  const round = Number(roundId);
+  const respond = content => interaction.reply({ content, flags: MessageFlags.Ephemeral });
+  if (userId !== interaction.user.id) return respond('這是別人的回嘴按鈕，找找鳥給你的那則。');
+  const call = state.rollCall.get(round, userId);
+  if (round !== roundAt() || !call?.posted) return respond('這輪已結束，等下次晚點名吧。');
+  const turns = JSON.parse(call.turns);
+  if (turns.length >= LIMIT) return respond('今晚三次回嘴都用完啦。啾！');
+  if (modelBudget(state).blocked) return respond(blockedNotice);
+  const session = `${round}:${userId}`;
+  if (pending.has(session)) return respond('鳥還在想上一句，等一下再回嘴。');
+
+  if (action === 'reply' && interaction.isButton()) {
+    const field = new TextInputBuilder().setCustomId('text').setLabel('你想對鳥說什麼？')
+      .setStyle(TextInputStyle.Paragraph).setMaxLength(500).setRequired(true);
+    return interaction.showModal(new ModalBuilder().setCustomId(`bird:submit:${session}`)
+      .setTitle(`回嘴情勒鳥（剩 ${LIMIT - turns.length} 次）`)
+      .addComponents(new ActionRowBuilder().addComponents(field)));
+  }
+  if (action !== 'submit' || !interaction.isModalSubmit()) return;
+
+  const input = interaction.fields.getTextInputValue('text').trim();
+  if (!input) return respond('鳥沒聽到，寫一句再送出吧。');
+  const day = taipeiDayAt(interaction.createdTimestamp);
+  pending.add(session);
+  try {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    let reply;
+    try {
+      const context = await chatContext(interaction.channel, interaction.createdTimestamp);
+      reply = await generateReply(state, '回嘴', {
+        target: aboutMember(state, userId, interaction.createdTimestamp),
+        opening: round >= day ? call.line : undefined,
+        turns: turns.filter(turn => (turn.at ?? round) >= day),
+        input, thread: threadContext(context, userId),
+      });
+    } catch (error) {
+      console.error('鳥回覆失敗', error.code ?? error.message);
+      return await interaction.editReply('鳥卡住了，等一下再試。');
+    }
+    if (round !== roundAt()) {
+      return await interaction.editReply('這次回嘴已過期，請重新打開最新的點名。');
+    }
+    if (!reply) {
+      return await interaction.editReply(blockedNotice);
+    }
+    if (!state.rollCall.saveTurn(round, userId, call.turns, { input, reply, at: interaction.createdTimestamp })) {
+      return await interaction.editReply('這次回嘴已被處理，請重新打開點名。');
+    }
+    try {
+      const sent = await interaction.channel.send({
+        content: `<@${userId}>\n> ${escapeMarkdown(input).replaceAll('\n', '\n> ')}\n\n${reply}\n-# 本輪剩 ${LIMIT - turns.length - 1} 次`,
+        allowedMentions: noMentions,
+        flags: MessageFlags.SuppressEmbeds,
+        nonce: interaction.id,
+        enforceNonce: true,
+      });
+      // A comeback is a conversation with the bird too: keep the member's line and the answer.
+      state.chat.record({
+        id: interaction.id, authorId: userId, day, at: interaction.createdTimestamp, content: input, toBird: true,
+      });
+      recordBirdReply(state, sent, interaction.id, reply);
+    } catch (error) {
+      console.error('回嘴送出失敗', error.code ?? error.message);
+      return await interaction.editReply('Discord 沒有確認送出。請先看 thread 裡是否已經出現回覆。');
+    }
+    await interaction.deleteReply();
+  } finally {
+    pending.delete(session);
+  }
+}
+
+async function handleMessage(message) {
+  const { channelId } = message;
+  const thread = threads.get(channelId);
+  if (!thread || !message.channel?.isThread() ||
+    message.author.bot || message.webhookId || ![MessageType.Default, MessageType.Reply].includes(message.type)) return;
+  const { state, manualRoasts } = thread;
+  state.rollCall.recordSpeaker(message.author.id, message.createdTimestamp);
+  const manual = roastRequest(message.content, client.user.id);
+  state.chat.record({
+    id: message.id, authorId: message.author.id, day: taipeiDayAt(message.createdTimestamp),
+    at: message.createdTimestamp, content: message.content,
+    toBird: Boolean(manual) || message.mentions.repliedUser?.id === client.user.id,
+  });
+  const now = Date.now();
+  const budget = modelBudget(state, now);
+  if (budget.blocked || (manual && !budget.chat)) return;
+  const authorId = message.author.id;
+  if (manual) {
+    if (manualRoasts.has(authorId) || manualRoasts.size >= 2) return;
+    manualRoasts.add(authorId);
+  } else {
+    if (state.checkins.tracking() || thread.scanning || manualRoasts.size ||
+      now < thread.nextScanAt || message.content.trim().length < 6) return;
+    thread.scanning = true;
+    thread.nextScanAt = now + 2 * minute;
+  }
+
+  const typing = () => { void message.channel.sendTyping().catch(() => {}); };
+  let typingTimer;
+  if (manual) {
+    typing();
+    typingTimer = setInterval(typing, 8_000);
+  }
+  try {
+    let target = message.author;
+    let referenced;
+    if (manual) {
+      const mentioned = manual.targets.map(id => message.mentions.users.get(id)).find(user => user && !user.bot);
+      if (message.reference?.messageId && (message.reference.channelId ?? channelId) === channelId) {
+        referenced = await message.fetchReference().catch(() => undefined);
+      }
+      if (referenced?.createdTimestamp < taipeiDayAt(now)) referenced = undefined;
+      target = mentioned ?? (referenced?.author && !referenced.author.bot ? referenced.author : message.author);
+    }
+
+    const page = [message, ...await recentMessages(message.channel, message.id)];
+    const recent = chatWindow(page, taipeiDayAt(now));
+    const line = await generateReply(state, manual ? '被標註聊天' : '主動插話', {
+      input: manual ? manual.input : message.content.slice(0, 500),
+      thread: threadContext(recent, target.id),
+      target: aboutMember(state, target.id, now, message.id),
+      ...(manual ? {
+        hasTarget: target.id !== authorId,
+        quoted: referenced?.content.slice(0, 500),
+        recentReplies: page.filter(item => item.createdTimestamp >= taipeiDayAt(now) && item.author.id === client.user.id && item.reference?.messageId)
+          .slice(0, 4).map(item => item.content.slice(0, 200)),
+        bot: { ...selfDescription, replyBackend },
+      } : {}),
+    });
+    if (!line || (!manual && state.checkins.tracking())) return;
+    const reply = manual ? parseMentionReply(line) : { content: line, banter: false };
+    if (!reply.content) return;
+
+    const sent = await message.channel.send({
+      content: reply.banter && target.id !== authorId ? `<@${target.id}> ${reply.content}` : reply.content,
+      reply: { messageReference: message.id, failIfNotExists: true },
+      allowedMentions: { ...noMentions, repliedUser: false },
+      flags: MessageFlags.SuppressEmbeds,
+      nonce: message.id,
+      enforceNonce: true,
+    });
+    recordBirdReply(state, sent, message.id, reply.content);
+    if (!manual) thread.nextScanAt = Date.now() + 15 * minute;
+  } finally {
+    clearInterval(typingTimer);
+    if (manual) manualRoasts.delete(authorId);
+    else thread.scanning = false;
+  }
+}
+
+client.on(Events.MessageCreate, message => {
+  handleMessage(message).catch(error => console.error('插話或指定嗆人失敗', error.code ?? error.message));
+});
+client.on(Events.InteractionCreate, interaction => {
+  handleInteraction(interaction).catch(error => console.error('Discord 互動失敗', error.code ?? error.message));
+});
+// Keep the stored chat in step with Discord: a deleted message can no longer be used to roast anyone.
+client.on(Events.MessageDelete, message => {
+  threads.get(message.channelId)?.state.chat.remove(message.id);
+});
+client.on(Events.MessageBulkDelete, (messages, channel) => {
+  const chat = threads.get(channel.id)?.state.chat;
+  if (chat) for (const id of messages.keys()) chat.remove(id);
+});
+client.on(Events.MessageUpdate, (_, message) => {
+  const chat = threads.get(message.channelId)?.state.chat;
+  if (chat && typeof message.content === 'string') chat.edit(message.id, message.content);
+});
+
+async function registerLeaderboardPreview() {
+  const command = checkinCommands.find(command => command.name === 'test-leaderboard');
+  const { contexts, ...definition } = command.toJSON();
+  const guilds = new Map();
+  for (const channelId of threads.keys()) {
+    try {
+      const channel = await client.channels.fetch(channelId);
+      if (channel?.isThread()) guilds.set(channel.guildId, channel.guild);
+      else console.error(`無法為 ${channelId} 註冊 /test-leaderboard：設定的 ID 不是討論串`);
+    } catch (error) {
+      console.error(`無法讀取討論串 ${channelId} 以註冊 /test-leaderboard`, error.code ?? error.message);
+    }
+  }
+  await Promise.all([...guilds.values()].map(async guild => {
+    try {
+      await guild.commands.create(definition);
+      console.log(`/test-leaderboard 已註冊到 ${guild.name}`);
+    } catch (error) {
+      console.error(`無法在 ${guild.name} 註冊 /test-leaderboard`, error.code ?? error.message);
+    }
+  }));
+}
+
+client.once(Events.ClientReady, ready => {
+  console.log(`情勒鳥已上線（${ready.user.tag}，${backend} 模式，${threads.size} 個討論串）`);
+  const rollCalls = () => {
+    const today = taipeiDayAt();
+    for (const [channelId, thread] of threads) {
+      thread.state.chat.purgeBefore(today);
+      void rollCall(channelId, thread);
+      void publishGoalAnnouncements(channelId, thread);
+    }
+  };
+  rollCalls();
+  setInterval(rollCalls, 15_000);
+  if (readCodexLimits) {
+    const monitor = () => void monitorCodexBudget().catch(error =>
+      console.error('Codex 額度監測失敗', error.message));
+    monitor();
+    setInterval(monitor, 15_000);
+  }
+  for (const command of checkinCommands) {
+    if (command.name === 'test-leaderboard') continue;
+    void ready.application.commands.create(command.toJSON()).catch(error =>
+      console.error(`無法註冊 /${command.name}`, error.code ?? error.message));
+  }
+  void registerLeaderboardPreview().catch(error =>
+    console.error('無法註冊 /test-leaderboard', error.code ?? error.message));
+  void ready.application.commands.fetch()
+    .then(commands => Promise.all(
+      commands.filter(command => ['report', 'progress', 'join', 'daily-remove'].includes(command.name)).map(command => command.delete()),
+    ))
+    .catch(error => console.error('無法移除已停用的指令', error.code ?? error.message));
+});
+await client.login(token);

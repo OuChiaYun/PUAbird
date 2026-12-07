@@ -1,0 +1,293 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { chatWindow, roastRequest, samplesByAuthor, selectMembers, threadContext } from '../src/chat.mjs';
+import { openCodexBudget } from '../src/db/budget.mjs';
+import { openState } from '../src/db/index.mjs';
+import { BUDGETED_TASK, createBird, generateWithBudget, parseMentionReply } from '../src/model/bird.mjs';
+import { codexLimitSnapshot, createCodexLimitsReader } from '../src/model/codex.mjs';
+import { codexNotice } from '../src/persona/lines.mjs';
+import { DAY, roundAt, taipeiDayAt } from '../src/time.mjs';
+
+test('只有被 @ 的聊天計入額度', () => {
+  assert.equal(BUDGETED_TASK, '被標註聊天');
+});
+
+test('台灣時間 21:00 換輪，午夜沿用同一輪', () => {
+  const start = Date.parse('2026-12-06T21:00:00+08:00');
+  assert.equal(roundAt(start - 1), start - DAY);
+  assert.equal(roundAt(start), start);
+  assert.equal(roundAt(start + 5 * 60 * 60 * 1000), start);
+  assert.equal(roundAt(start + DAY), start + DAY);
+});
+
+test('每人只取自己的近期文字，略過 bot、Webhook 和空訊息', () => {
+  const message = (id, content, bot = false) => ({ author: { id, bot }, content });
+  const recent = Array.from({ length: 14 }, (_, i) => message('a', `發言${i}`));
+  const grouped = samplesByAuthor([
+    ...recent, message('b', '參加活動'), message('c', ' '), message('d', 'bot', true),
+    { ...message('e', ' webhook '), webhookId: '123' },
+  ]);
+  assert.deepEqual([...grouped.keys()], ['a', 'b']);
+  assert.deepEqual(grouped.get('a'), recent.slice(0, 12).reverse().map(item => item.content));
+  assert.deepEqual(grouped.get('b'), ['參加活動']);
+});
+
+test('SQLite 限制三次、拒絕並行覆寫，且下一輪額度獨立', t => {
+  const state = openState(':memory:');
+  t.after(() => state.close());
+  const round = 2 * DAY;
+  state.rollCall.add(round, 'a', '啾');
+  state.rollCall.add(round, 'a', '重複點名');
+  state.rollCall.posted(round, 'a');
+  assert.equal(state.rollCall.get(round, 'a').line, '啾');
+  assert.equal(state.rollCall.get(round, 'a').posted, 1);
+  assert.ok(state.rollCall.saveTurn(round, 'a', '[]', { input: '收到', reply: '啾' }));
+  assert.equal(state.rollCall.saveTurn(round, 'a', '[]', {}), false);
+  for (let i = 0; i < 2; i++) {
+    assert.ok(state.rollCall.saveTurn(round, 'a', state.rollCall.get(round, 'a').turns, {}));
+  }
+  assert.equal(state.rollCall.saveTurn(round, 'a', state.rollCall.get(round, 'a').turns, {}), false);
+  state.rollCall.finish(round);
+  assert.ok(state.rollCall.done(round));
+  state.rollCall.add(round + DAY, 'a', '新的一輪');
+  assert.ok(state.rollCall.saveTurn(round + DAY, 'a', '[]', {}));
+});
+
+test('OpenAI 後端送出聊天樣本並擷取台詞', async () => {
+  const bird = createBird({
+    backend: 'openai', key: 'test-key', model: 'test-model',
+    request: async (url, options) => {
+      assert.equal(url, 'https://api.openai.com/v1/responses');
+      const body = JSON.parse(options.body);
+      assert.equal(body.store, false);
+      assert.deepEqual(JSON.parse(body.input), { task: '點名', samples: ['今天去參加活動'] });
+      return Response.json({ output: [{ content: [{ type: 'output_text', text: '@all 啾！' }] }] });
+    },
+  });
+  assert.equal(await bird('點名', { samples: ['今天去參加活動'] }), '＠all 啾！');
+});
+
+test('先保留近期前三名，再從所有曾發言者抽籤，最多點名十人', () => {
+  const counts = new Map(Array.from({ length: 20 }, (_, i) => [String(i), 0]));
+  counts.set('19', 4).set('18', 10).set('17', 3).set('16', 2);
+  const chosen = selectMembers(counts, () => 0);
+  assert.deepEqual(chosen.slice(0, 3), ['18', '19', '17']);
+  assert.equal(chosen.length, 10);
+  assert.equal(new Set(chosen).size, 10);
+  assert.ok(chosen.includes('0'));
+  assert.deepEqual(selectMembers(new Map([['a', 0], ['b', 0], ['c', 0]]), () => 0), ['a', 'b']);
+});
+
+test('同一輪儲存首次抽籤結果，且第 51 次發送無法保留額度', t => {
+  const state = openState(':memory:');
+  t.after(() => state.close());
+  assert.equal(state.rollCall.roster(0), null);
+  assert.deepEqual(state.rollCall.setRoster(0, ['a']), ['a']);
+  assert.deepEqual(state.rollCall.setRoster(0, ['b']), ['a']);
+  assert.equal(state.budget.remaining(0), 50);
+  for (let i = 0; i < 50; i++) assert.ok(state.budget.reserve(0));
+  assert.equal(state.budget.remaining(0), 0);
+  assert.equal(state.budget.remaining(0) > 0, false);
+  assert.equal(state.budget.reserve(0), false);
+  assert.ok(state.budget.reserve(DAY));
+  assert.equal(state.budget.remaining(DAY), 49);
+});
+
+test('實際標註鳥才啟用指定嗆人，去除重複標註', () => {
+  const bot = '123456789012345678';
+  const target = '876543210987654321';
+  assert.equal(roastRequest(`<@${target}> 嗆一下`, bot), null);
+  assert.deepEqual(roastRequest(`<@!${bot}> <@${target}> <@${target}> 剛那個 PR`, bot), {
+    targets: [target], input: '剛那個 PR',
+  });
+  assert.deepEqual(roastRequest(`<@${bot}>`, bot), { targets: [], input: '' });
+});
+
+test('主動插話可以略過，指定嗆人則要產生台詞', async () => {
+  const bird = createBird({ backend: 'codex', runCodex: async () => 'PASS' });
+  assert.equal(await bird('主動插話', { input: '大家晚安' }), null);
+  await assert.rejects(bird('被點名嗆人', {}), /略過/);
+});
+
+test('被標註的問答可以超過舊版字數，介面不顯示模式標記', async () => {
+  const answer = 'Python 的 @decorator 會把函式交給裝飾器處理。' + '此處保留完整的技術解釋。'.repeat(40);
+  const bird = createBird({ backend: 'codex', runCodex: async () => `ANSWER\n${answer}` });
+  const line = await bird('被標註聊天', { input: '可以教我 Python decorator 嗎？' });
+  assert.deepEqual(parseMentionReply(line), { banter: false, content: answer });
+  assert.deepEqual(parseMentionReply('BANTER\n你還真的回來追這個梗喔。'), {
+    banter: true, content: '你還真的回來追這個梗喔。',
+  });
+});
+
+test('生成額度只保留給成功產生正文的請求，滿額時不呼叫模型', async t => {
+  const state = openState(':memory:');
+  t.after(() => state.close());
+  const now = Date.parse('2026-12-07T23:59:00+08:00');
+  const day = taipeiDayAt(now);
+  assert.equal(await generateWithBudget(state.budget, async () => null, '主動插話', {}, now), null);
+  await assert.rejects(generateWithBudget(state.budget, async () => { throw new Error('timeout'); }, '回嘴', {}, now));
+  assert.equal(state.budget.remaining(day), 50);
+  assert.equal(await generateWithBudget(state.budget, async () => '一段生成的內容', '榜單成員總結', {}, now), '一段生成的內容');
+  assert.equal(state.budget.remaining(day), 49);
+  for (let i = 0; i < 49; i++) assert.ok(state.budget.reserve(day));
+  let called = false;
+  assert.equal(await generateWithBudget(state.budget, async () => { called = true; }, '榜單全體總結', {}, now), null);
+  assert.equal(called, false);
+  assert.equal(state.budget.remaining(day + DAY), 50);
+});
+
+test('Codex 額度用完後跨午夜不補滿，收到新視窗才恢復 50 則', t => {
+  const state = openState(':memory:');
+  t.after(() => state.close());
+  const midnight = Date.parse('2026-12-08T00:00:00+08:00');
+  const resetAt = midnight + 3_600_000;
+  const snapshot = { resetAt, blocked: false };
+  state.codexBudget.sync(snapshot, midnight - 1);
+  const before = state.codexBudget.get();
+  for (let i = 0; i < 50; i++) assert.ok(state.budget.reserve(before.budget_key));
+  state.codexBudget.markNotice(true);
+  state.codexBudget.sync(snapshot, midnight + 1);
+  assert.equal(state.budget.remaining(state.codexBudget.get().budget_key), 0);
+  assert.equal(state.codexBudget.get().announced_dead, 1);
+  state.codexBudget.sync({ resetAt: resetAt + 3_600_000, blocked: false }, resetAt + 1);
+  const after = state.codexBudget.get();
+  assert.notEqual(after.budget_key, before.budget_key);
+  assert.equal(state.budget.remaining(after.budget_key), 50);
+  assert.notEqual(codexNotice(true, 0, false), codexNotice(true, 2, false));
+  assert.notEqual(codexNotice(false, 1, false), codexNotice(false, 3, false));
+});
+
+test('Codex 使用較早的重置時間，聊天採樣則以台灣午夜為界', () => {
+  const midnight = Date.parse('2026-12-08T00:00:00+08:00');
+  const primary = { usedPercent: 12, resetsAt: midnight / 1000 + 3600 };
+  const secondary = { usedPercent: 100, resetsAt: midnight / 1000 + 7200 };
+  assert.deepEqual(codexLimitSnapshot({ rateLimitsByLimitId: { codex: { primary, secondary } } }, midnight), {
+    resetAt: midnight + 3_600_000, cleared: false, blocked: true,
+  });
+});
+
+test('聊天參考只取當天；當天太少時，用當天之前最近的訊息補到下限', () => {
+  const midnight = Date.parse('2026-12-08T00:00:00+08:00');
+  const message = (at, text = 'hi', bot = false) => ({ createdTimestamp: at, content: text, author: { id: 'u', bot } });
+  const yesterday = Array.from({ length: 30 }, (_, i) => message(midnight - (i + 1) * 60_000, `昨天 ${i}`));
+  const today = [message(midnight + 60_000, '今天 1'), message(midnight + 120_000, '今天 2')];
+  const noise = [message(midnight + 180_000, 'bot', true), message(midnight + 240_000, '   ')];
+  const quiet = chatWindow([...yesterday, ...noise, ...today], taipeiDayAt(midnight), 5);
+  assert.deepEqual(quiet.map(item => item.content), ['今天 2', '今天 1', '昨天 0', '昨天 1', '昨天 2']);
+  const busyDay = Array.from({ length: 8 }, (_, i) => message(midnight + i * 60_000, `今天 ${i}`));
+  const busy = chatWindow([...yesterday, ...busyDay], taipeiDayAt(midnight), 5);
+  assert.equal(busy.length, 8);
+  assert(busy.every(item => item.createdTimestamp >= midnight));
+});
+
+test('點名名單來自資料庫的發言紀錄：近三天活躍度加上所有曾發言者', t => {
+  const state = openState(':memory:');
+  t.after(() => state.close());
+  const round = roundAt(Date.parse('2026-12-08T21:30:00+08:00'));
+  const at = days => round - days * DAY;
+  for (let i = 0; i < 3; i++) state.rollCall.recordSpeaker('active', at(0));
+  state.rollCall.recordSpeaker('active', at(2));
+  state.rollCall.recordSpeaker('twice', at(1));
+  state.rollCall.recordSpeaker('twice', at(1));
+  state.rollCall.recordSpeaker('old', at(3));
+  state.rollCall.recordSpeaker('old', at(30));
+  assert.deepEqual(state.rollCall.speakerCounts(round), new Map([['active', 4], ['old', 0], ['twice', 2]]));
+  assert.deepEqual(selectMembers(state.rollCall.speakerCounts(round), () => 0), ['active', 'twice', 'old']);
+});
+
+test('休息與復活通知不扣聊天額度，重啟後重送同一句，舊版的欠額度欄位會移除', t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec(`
+    CREATE TABLE message_budget (round INTEGER PRIMARY KEY, used INTEGER NOT NULL);
+    CREATE TABLE codex_budget (
+      id INTEGER PRIMARY KEY, budget_key INTEGER NOT NULL, reset_at INTEGER NOT NULL,
+      blocked INTEGER NOT NULL, announced_dead INTEGER NOT NULL, notices INTEGER NOT NULL
+    );
+    INSERT INTO codex_budget VALUES (1, 1, 10000, 0, 0, 0);
+    INSERT INTO message_budget VALUES (100, 50), (1, 1);
+    ALTER TABLE codex_budget ADD COLUMN notice_debt INTEGER NOT NULL DEFAULT 1;
+  `);
+  const budget = openCodexBudget(db, 50, 100);
+  const used = key => db.prepare('SELECT used FROM message_budget WHERE round = ?').get(key)?.used;
+  assert.equal(budget.get().reply_limit, 50);
+  assert.equal('notice_debt' in budget.get(), false);
+  assert.equal(used(1), 50);
+  assert.equal(budget.prepareNotice('下線了'), '下線了');
+  const afterRestart = openCodexBudget(db, 50, 100);
+  assert.equal(afterRestart.prepareNotice('這句不應重送'), '下線了');
+  assert.equal(used(1), 50);
+  afterRestart.markNotice(true);
+  afterRestart.sync({ resetAt: 20_000, blocked: false }, 10_001);
+  const { budget_key } = afterRestart.get();
+  assert.equal(used(budget_key), undefined);
+  assert.equal(afterRestart.prepareNotice('我回來了'), '我回來了');
+  afterRestart.markNotice(false);
+  assert.equal(used(budget_key), undefined);
+});
+
+test('Codex App Server 用標準輸入握手並讀取額度', async t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'puabird-codex-status-'));
+  const bin = join(cwd, 'fixture.mjs');
+  const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+  t.after(async () => {
+    unlinkSync(bin);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        rmdirSync(cwd);
+        break;
+      } catch (error) {
+        if (error.code !== 'EBUSY' || attempt >= 10) throw error;
+        await delay(20);
+      }
+    }
+  });
+  writeFileSync(bin, `
+    import assert from 'node:assert/strict';
+    import { createInterface } from 'node:readline';
+    assert.equal(process.env.DISCORD_TOKEN, undefined);
+    let initialized = false;
+    for await (const line of createInterface({ input: process.stdin })) {
+      const request = JSON.parse(line);
+      if (request.method === 'initialize') console.log(JSON.stringify({ id: request.id, result: {} }));
+      if (request.method === 'initialized') initialized = true;
+      if (request.method === 'account/rateLimits/read') {
+        assert(initialized);
+        console.log(JSON.stringify({ id: request.id, result: { rateLimits: {
+          primary: { usedPercent: 20, resetsAt: ${resetsAt} },
+        } } }));
+        break;
+      }
+    }
+  `, 'utf8');
+  const read = createCodexLimitsReader({ bin, cwd, env: { ...process.env, DISCORD_TOKEN: 'test' } });
+  assert.deepEqual(await read(), { resetAt: resetsAt * 1000, cleared: false, blocked: false });
+});
+
+test('台灣午夜重置公開訊息額度，但保留同一輪回嘴', () => {
+  const midnight = Date.parse('2026-12-07T00:00:00+08:00');
+  assert.equal(taipeiDayAt(midnight - 1), midnight - DAY);
+  assert.equal(taipeiDayAt(midnight), midnight);
+  assert.equal(roundAt(midnight - 1), roundAt(midnight));
+});
+
+test('沒有當事人樣本時也會依 thread 內容現寫，模型故障會回報', async () => {
+  const thread = threadContext([
+    { author: { id: 'other' }, content: '今晚又在等 build' },
+    { author: { id: 'bot', bot: true }, content: '舊點名' },
+  ], 'target');
+  assert.deepEqual(thread, [{ speaker: '成員 1', text: '今晚又在等 build' }]);
+  const bird = createBird({ backend: 'codex', runCodex: async prompt => {
+    assert.match(prompt, /"samples":\[\]/);
+    assert.match(prompt, /今晚又在等 build/);
+    return '趁 build 還在跑先開個 issue 會怎樣';
+  } });
+  assert.equal(await bird('點名', { samples: [], thread }), '趁 build 還在跑先開個 issue 會怎樣');
+  const broken = createBird({ backend: 'codex', runCodex: async () => { throw new Error('offline'); } });
+  await assert.rejects(broken('點名', { samples: [], thread }), /offline/);
+});

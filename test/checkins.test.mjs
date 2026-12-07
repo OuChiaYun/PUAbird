@@ -1,0 +1,347 @@
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import { MessageFlags, PermissionFlagsBits, PermissionsBitField } from 'discord.js';
+import { checkinCommands, handleCheckinCommand } from '../src/commands.mjs';
+import { openCheckins } from '../src/db/checkins.mjs';
+import { openState } from '../src/db/index.mjs';
+import { goalBoard, goalDeadline, morningGoalTime, reminderKey } from '../src/goals.mjs';
+import { formatId, parseId } from '../src/ids.mjs';
+import { buildDailyLeaderboard, scheduledLeaderboardDay } from '../src/leaderboard.mjs';
+import { DAY, taipeiDayAt } from '../src/time.mjs';
+
+const day = taipeiDayAt(Date.parse('2026-12-07T21:00:00+08:00'));
+const owner = '111';
+const other = '222';
+
+test('待辦預設 22:00 截止、提前兩小時提醒，完成與移除後停止提醒', async t => {
+  const state = openState(':memory:');
+  t.after(() => state.close());
+  const { checkins } = state;
+  const hour = 3_600_000;
+  const created = await invoke(checkins, 'goal', '401', { action: 'add', title: '補登入測試' });
+  assert.match(created.content, /新增待辦[\s\S]*補登入測試（ID 00000001）/);
+  assert.match(created.content, /\/remove id:00000001/);
+  const pending = await invoke(checkins, 'my-summary', '400');
+  assert.equal(pending.flags, MessageFlags.Ephemeral);
+  assert.match(pending.content, /沒有完成紀錄。[\s\S]*我目前的待辦｜共 1 件[\s\S]*補登入測試（ID 00000001）｜截止 2026-12-07 22:00/);
+  const board = await invoke(checkins, 'leaderboard', '398');
+  assert.match(board.content, /完成 0 筆、待辦 1 件[\s\S]*<@111>[\s\S]*\*\*待辦\*\* 補登入測試（ID 00000001）/);
+  assert.doesNotMatch((await invoke(checkins, 'my-summary', '399', {}, other)).content, /補登入測試/);
+  assert.equal(checkins.goals.list()[0].due, day + 22 * hour);
+  assert.equal(goalDeadline(undefined, day, day + 23 * hour), null);
+  assert.equal(goalDeadline('2027-02-30 19:30', day, day), null);
+  assert.equal(goalDeadline('19:30', day, day), day + 19.5 * hour);
+  assert.deepEqual(checkins.goals.needingReminder(day + 20 * hour - 1), []);
+  assert.equal(checkins.goals.needingReminder(day + 20 * hour)[0].id, 1);
+  assert.equal(scheduledLeaderboardDay(day + 10 * hour, day, morningGoalTime), null);
+  assert.equal(scheduledLeaderboardDay(day + 11 * hour, day, morningGoalTime), day);
+  assert.match(goalBoard(checkins.goals.forMorning(day), '今天要做的事', day + 11 * hour)[0], /<@111>[\s\S]*補登入測試/);
+
+  await invoke(checkins, 'goal', '402', { action: 'add', title: '明天整理文件', deadline: '2026-12-08 19:30' });
+  assert.equal(checkins.goals.forMorning(day).length, 1);
+  assert.match((await invoke(checkins, 'remove', '403', { id: '00000002' }, other)).content, /找不到/);
+  assert.match((await invoke(checkins, 'remove', '404', { id: '00000002' })).content, /已移除待辦/);
+  assert.match((await invoke(checkins, 'daily', '405', { note: '不是我的', goal: '00000001' }, other)).content, /找不到/);
+  assert.equal(checkins.joined(other), false);
+
+  const daily = await invoke(checkins, 'daily', '406', { note: '測試全部通過', goal: '00000001' });
+  assert.match(daily.content, /完成待辦（ID 00000001）/);
+  assert.deepEqual(checkins.goals.needingReminder(day + 20 * hour), []);
+  assert.match((await invoke(checkins, 'my-summary', '408')).content, /測試全部通過[\s\S]*我目前的待辦｜共 0 件/);
+  assert.match(daily.content, /-# ID 00000003/);
+  await invoke(checkins, 'remove', '407', { id: '3' });
+  assert.equal(checkins.goals.needingReminder(day + 20 * hour)[0].id, 1);
+  checkins.posts.save(reminderKey(1), ['已通知']);
+  checkins.posts.advance(reminderKey(1), 1);
+  assert.deepEqual(checkins.goals.needingReminder(day + 21 * hour), []);
+  assert.match(goalBoard(checkins.goals.list(), '今晚還沒完成的待辦', day + 22 * hour)[0], /已逾期/);
+});
+
+async function invoke(checkins, commandName, id, options = {}, user = owner, dailyReply) {
+  let result;
+  let deferred = false;
+  await handleCheckinCommand({
+    commandName, id, user: { id: user }, memberPermissions: options.permissions,
+    createdTimestamp: options.at ?? day + 10 * 3_600_000,
+    options: {
+      getInteger: key => options[key],
+      getString: key => options[key],
+      getBoolean: key => options[key],
+      getSubcommand: () => options.action,
+      getUser: key => options[key],
+    },
+    reply: async payload => {
+      assert.equal(deferred, false);
+      result = payload;
+    },
+    deferReply: async () => { deferred = true; },
+    editReply: async payload => {
+      assert.equal(deferred, true);
+      assert.equal(result, undefined);
+      result = payload;
+    },
+  }, checkins, day, dailyReply);
+  return result;
+}
+
+test('公開回報和完成清單按人分組，同日多筆可以累計', async t => {
+  const state = openState(':memory:');
+  const otherThread = openState(':memory:');
+  t.after(() => { state.close(); otherThread.close(); });
+  const { checkins } = state;
+  const commands = checkinCommands.map(command => command.toJSON());
+  assert.equal(commands.some(command => ['report', 'progress', 'join', 'daily-remove'].includes(command.name)), false);
+  assert.deepEqual(commands.find(command => command.name === 'goal').options.map(option => option.name), ['add']);
+  assert.equal(checkins.joined(owner), false);
+  const first = await invoke(checkins, 'daily', '13', { note: '今天做完10個待辦' }, owner, async () => null);
+  assert.match(first.content, /你怎麼做那麼快/);
+  assert.equal(checkins.joined(owner), true);
+  const second = await invoke(checkins, 'daily', '14', { note: '開 PR\n等 review' }, owner, async note => {
+    assert.equal(checkins.completions(day, 1, owner)[0].note, note);
+    return 'PR 都開了，下一題叫等 review。';
+  });
+  assert.match(second.content, /> 開 PR\n> 等 review\n-# ID 00000002\n\nPR 都開了/);
+  assert.equal(second.flags, MessageFlags.SuppressEmbeds);
+  assert.deepEqual(second.allowedMentions, { parse: [] });
+  assert.equal(checkins.checkin(owner, day, '重送', '13').changes, 0);
+  checkins.checkin(other, day, '已發版', '15');
+  checkins.checkin('333', day - DAY, '昨天完成', '16');
+  checkins.checkin(owner, day - 6 * DAY, '七日內', '10');
+  checkins.checkin(owner, day - 7 * DAY, '七日外', '09');
+  const board = await invoke(checkins, 'leaderboard', '16');
+  assert.match(board.content, /完成 3 筆、待辦 0 件[\s\S]*\*\*<@111>\*\*\n- \*\*完成\*\* 開 PR 等 review（ID 00000002）\n- \*\*完成\*\* 今天做完10個待辦（ID 00000001）\n\n\*\*<@222>\*\*\n- \*\*完成\*\* 已發版（ID 00000003）/);
+  assert.match(board.content, /<@333>[\s\S]*今天沒有回報（0 筆）/);
+  assert.doesNotMatch(board.content, /七日內|七日外|昨天完成/);
+  assert.equal(otherThread.checkins.joined(owner), false);
+  await invoke(checkins, 'leave', '18');
+  assert.deepEqual(checkins.completions(day, 1).map(row => row.owner), [other, '333']);
+  assert(checkins.completions(day + DAY, 1).every(row => row.note === null));
+  const paused = await invoke(checkins, 'daily', '19', { note: '想測試' });
+  assert.equal(paused.flags, MessageFlags.Ephemeral);
+  assert.match(paused.content, /rejoin/);
+  await invoke(checkins, 'daily', '20', { note: '重新開始', rejoin: true });
+  assert.equal(checkins.joined(owner), true);
+});
+
+test('舊版資料搬進統一的資料表後刪除舊表，ID、提醒與榜單進度都保留', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE checkin_members (owner TEXT PRIMARY KEY);
+      INSERT INTO checkin_members VALUES ('111');
+      CREATE TABLE checkins (owner TEXT, day INTEGER, note TEXT, interaction_id TEXT, PRIMARY KEY (owner, day));
+      INSERT INTO checkins VALUES ('111', ${day}, '舊版紀錄', '10');
+      CREATE TABLE goals (id INTEGER PRIMARY KEY, title TEXT);
+      INSERT INTO goals VALUES (1, '舊版目標');
+      CREATE TABLE planned_goals (
+        id INTEGER PRIMARY KEY, owner TEXT NOT NULL, title TEXT NOT NULL, due INTEGER NOT NULL,
+        removed INTEGER NOT NULL DEFAULT 0, completed_by TEXT UNIQUE
+      );
+      INSERT INTO planned_goals (id, owner, title, due) VALUES (7, '111', '既有待辦', ${day + DAY});
+      CREATE TABLE leaderboard_runs (day INTEGER PRIMARY KEY, pages TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0);
+      INSERT INTO leaderboard_runs VALUES (${day}, '["舊榜單"]', 1);
+      CREATE TABLE goal_announcements (key TEXT PRIMARY KEY, pages TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0);
+      INSERT INTO goal_announcements VALUES ('warning:7', '["已提醒"]', 1), ('morning:${day}', '["早安"]', 0);
+    `);
+    const checkins = openCheckins(db);
+    assert.equal(checkins.joined(owner), true);
+    assert.equal(checkins.completions(day, 1, owner)[0].note, '舊版紀錄');
+    assert.equal(checkins.completions(day, 1, owner)[0].record_id, 8);
+    assert.equal(openCheckins(db).goals.forOwner(owner)[0].id, 7);
+    assert.equal(openCheckins(db).leaderboardRows(day).length, 1);
+    assert.deepEqual(checkins.posts.get(`leaderboard:${day}`), { pages: ['舊榜單'], sent: 1 });
+    assert.deepEqual(checkins.posts.get(reminderKey(7)), { pages: ['已提醒'], sent: 1 });
+    assert.deepEqual(checkins.posts.get(`morning:${day}`), { pages: ['早安'], sent: 0 });
+    assert.deepEqual(checkins.goals.needingReminder(day + DAY - 3_600_000), []);
+    assert.equal(checkins.removeRecord(owner, 8), '每日回報');
+    assert.deepEqual(openCheckins(db).completions(day, 1, owner), []);
+    const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").all().map(row => row.name);
+    assert.deepEqual(tables, ['activity_records', 'checkin_members', 'leaderboard_settings', 'scheduled_posts', 'sqlite_sequence']);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
+  } finally {
+    db.close();
+  }
+});
+
+test('每日榜單預設 22:00，管理者可改時間且跨午夜能補發', async t => {
+  const state = openState(':memory:');
+  t.after(() => state.close());
+  const { checkins } = state;
+  const hour = 3_600_000;
+  assert.equal(checkins.leaderboardTime(), '22:00');
+  assert.equal(scheduledLeaderboardDay(day + 21 * hour, day, '22:00'), null);
+  assert.equal(scheduledLeaderboardDay(day + 22 * hour, day, '22:00'), day);
+  assert.equal(scheduledLeaderboardDay(day + 23 * hour, day, '22:00'), null);
+  assert.equal(scheduledLeaderboardDay(day + DAY + 60_000, day + DAY, '23:59'), day);
+  assert.match((await invoke(checkins, 'bird-settings', '31', { time: '19:15' })).content, /需要管理/);
+  const permissions = new PermissionsBitField(PermissionFlagsBits.ManageThreads);
+  assert.match((await invoke(checkins, 'bird-settings', '32', { time: '24:01', permissions })).content, /HH:MM/);
+  await invoke(checkins, 'bird-settings', '33', { time: '19:15', permissions });
+  assert.equal(checkins.leaderboardTime(), '19:15');
+  assert.equal(checkins.tracking(), true);
+  assert.match((await invoke(checkins, 'bird-help', '34')).content, /^- .*\/daily[\s\S]*19:15/);
+  checkins.posts.save(`leaderboard:${day}`, ['第一頁', '第二頁']);
+  checkins.posts.advance(`leaderboard:${day}`, 1);
+  checkins.posts.save(`leaderboard:${day}`, ['重跑']);
+  assert.deepEqual(checkins.posts.get(`leaderboard:${day}`), { pages: ['第一頁', '第二頁'], sent: 1 });
+});
+
+test('榜單逐筆按人列出回報，並附個人與全體 Summary', async () => {
+  const seen = [];
+  const bird = async (task, context) => {
+    if (task === '榜單全體總結') {
+      assert.equal(context.summaries.length, 8);
+      return '明天八位都可以先寫一個可驗證的步驟。';
+    }
+    seen.push(context.records);
+    return '測'.repeat(390);
+  };
+  const rows = [
+    { owner: '阿巴', note: '第一筆' }, { owner: '阿凱', note: '別人的回報' }, { owner: '阿巴', note: '第二筆' },
+    ...['甲', '乙', '丙', '丁', '戊'].map(owner => ({ owner, note: '今日回報' })),
+    { owner: '小林', note: null },
+  ];
+  const pages = await buildDailyLeaderboard(rows, bird);
+  assert.deepEqual(seen.slice(0, 2), [['第一筆', '第二筆'], ['別人的回報']]);
+  assert.deepEqual(seen.at(-1), []);
+  assert(pages.length > 1);
+  assert(pages.every(page => page.length <= 2000));
+  assert.match(pages[0], /\*\*阿巴｜2 筆\*\*\n- 第一筆\n- 第二筆\n\*\*Summary\*\*：/);
+  assert.match(pages[0], /\*\*阿凱｜1 筆\*\*\n- 別人的回報\n\*\*Summary\*\*：/);
+  assert.match(pages.join('\n'), /小林｜0 筆\*\*\n- 今天沒有回報。\n\*\*Summary\*\*：/);
+  assert.match(pages.at(-1), /全體 Summary\*\*\n明天八位都可以先寫一個可驗證的步驟。$/);
+});
+
+test('重複回報照樣列出，個人總結不重複餵給模型且備用建議依題目給提示', async () => {
+  const note = '刷了 Largest Rectangle in Histogram';
+  const [page] = await buildDailyLeaderboard([
+    { owner: '阿巴', note }, { owner: '阿巴', note },
+  ], async (task, context) => {
+    if (task === '榜單成員總結') {
+      assert.deepEqual(context.records, [note]);
+    } else {
+      assert.deepEqual(context.summaries[0].records, [note]);
+    }
+    return null;
+  });
+  assert.match(page, /阿巴｜2 筆/);
+  assert.equal(page.split(note).length - 1, 2);
+  assert.match(page, /monotonic stack.*新棧頂怎麼決定左邊界/);
+  assert.match(page, /明天大家先把手上那件事往前推一步.*cron job/);
+});
+
+test('個人總結僅限本人，支援日期和長清單，且只能移除自己的回報', async t => {
+  const state = openState(':memory:');
+  t.after(() => state.close());
+  const { checkins } = state;
+  const id = '123456789012345678';
+  checkins.checkin(owner, day, '補登入測試', id);
+  checkins.checkin(other, day, '另一個人的回報', '123456789012345679');
+  const summary = await invoke(checkins, 'my-summary', '21', { date: '20261207' });
+  assert.equal(summary.flags, MessageFlags.Ephemeral);
+  assert.match(summary.content, /補登入測試（ID 00000001）/);
+  assert.doesNotMatch(summary.content, /另一個人的回報/);
+  assert.match((await invoke(checkins, 'my-summary', '22')).content, /我今天完成了什麼/);
+  assert.match((await invoke(checkins, 'my-summary', '23', { date: '20260230' })).content, /請輸入有效日期/);
+  assert.match((await invoke(checkins, 'remove', '24', { id: '#00000001' }, other)).content, /找不到/);
+  assert.match((await invoke(checkins, 'remove', '25', { id: '#00000001' })).content, /已移除每日回報/);
+  assert.deepEqual(checkins.completions(day, 1, owner), []);
+  for (let index = 0; index < 20; index++) {
+    checkins.checkin(owner, day, `事項 ${index} ${'測'.repeat(90)}`, String(123456789012345680n + BigInt(index)));
+  }
+  const longSummary = await invoke(checkins, 'my-summary', '26');
+  assert.equal(longSummary.flags, MessageFlags.Ephemeral);
+  assert.match(longSummary.content, /共 20 筆/);
+  assert.match(longSummary.files[0].attachment.toString('utf8'), /事項 0 /);
+  assert.match(longSummary.files[0].attachment.toString('utf8'), /事項 19 /);
+  const nextPage = await invoke(checkins, 'leaderboard', '27', { page: 2 });
+  assert.match(nextPage.content, /<@111>\*\*（續）/);
+});
+
+test('待辦和每日回報用同一種 ID：共用短 ID、以互動 ID 防重複，移除後不重用', t => {
+  const state = openState(':memory:');
+  t.after(() => state.close());
+  const { checkins } = state;
+  const original = '123456789012345678';
+  assert.equal(checkins.checkin(owner, day, '第一筆', original).recordId, 1);
+  assert.equal(checkins.checkin(owner, day, '重送', original).changes, 0);
+  assert.deepEqual(checkins.addGoal(owner, '整理設定檔', day + DAY, '223456789012345678'), { optedOut: false, recordId: 2 });
+  assert.deepEqual(checkins.addGoal(owner, '重送', day + DAY, '223456789012345678'), { optedOut: false, recordId: null });
+  assert.equal(checkins.goals.forOwner(owner).length, 1);
+  assert.equal(checkins.goals.forOwner(owner)[0].id, 2);
+  assert.equal(checkins.checkin(owner, day, '整理完了', '123456789012345679', false, 2).recordId, 3);
+  assert.deepEqual(checkins.goals.forOwner(owner), []);
+  assert.equal(checkins.removeRecord(other, 3), null);
+  assert.equal(checkins.removeRecord(owner, 3), '每日回報');
+  assert.equal(checkins.removeRecord(owner, 1), '每日回報');
+  assert.equal(checkins.removeRecord(owner, 2), '待辦');
+  assert.equal(checkins.removeRecord(owner, 2), null);
+  assert.equal(checkins.checkin(owner, day, '第四筆', '123456789012345680').recordId, 4);
+  assert.equal(checkins.addGoal(owner, '下一件', day + DAY, '223456789012345679').recordId, 5);
+});
+
+test('流水號由 AUTOINCREMENT 保證：最後一筆就算被實際刪掉，號碼也不會重發', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    const checkins = openCheckins(db);
+    assert.equal(checkins.checkin(owner, day, '第一筆', '1').recordId, 1);
+    assert.equal(checkins.checkin(owner, day, '第二筆', '2').recordId, 2);
+    db.exec('DELETE FROM activity_records WHERE id = 2');
+    assert.equal(checkins.addGoal(owner, '待辦', day + DAY, '3').recordId, 3);
+  } finally {
+    db.close();
+  }
+});
+
+test('已升級到第 1 版的資料庫會重建成 AUTOINCREMENT，編號、連結和刪除狀態都不變', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE checkin_members (owner TEXT PRIMARY KEY, active INTEGER NOT NULL DEFAULT 1);
+      INSERT INTO checkin_members VALUES ('111', 1);
+      CREATE TABLE activity_records (
+        id INTEGER PRIMARY KEY,
+        owner TEXT NOT NULL REFERENCES checkin_members(owner),
+        kind TEXT NOT NULL CHECK (kind IN ('daily', 'goal')),
+        text TEXT NOT NULL, day INTEGER, due INTEGER,
+        interaction_id TEXT UNIQUE,
+        completed_by INTEGER UNIQUE REFERENCES activity_records(id),
+        removed INTEGER NOT NULL DEFAULT 0,
+        CHECK ((kind = 'daily' AND day IS NOT NULL AND due IS NULL AND completed_by IS NULL) OR
+               (kind = 'goal' AND day IS NULL AND due IS NOT NULL))
+      );
+      INSERT INTO activity_records (id, owner, kind, text, day, due, interaction_id, completed_by, removed) VALUES
+        (1, '111', 'goal', '已完成的待辦', NULL, ${day + DAY}, NULL, 3, 0),
+        (2, '111', 'daily', '刪掉的回報', ${day}, NULL, '20', NULL, 1),
+        (3, '111', 'daily', '完成回報', ${day}, NULL, '30', NULL, 0),
+        (4, '111', 'goal', '還沒做', NULL, ${day + DAY}, '40', NULL, 0);
+      CREATE TABLE scheduled_posts (key TEXT PRIMARY KEY, pages TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0);
+      PRAGMA user_version = 1;
+    `);
+    const before = db.prepare('SELECT * FROM activity_records ORDER BY id').all();
+    const checkins = openCheckins(db);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
+    assert.match(db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'activity_records'").get().sql, /AUTOINCREMENT/);
+    assert.deepEqual(db.prepare('SELECT * FROM activity_records ORDER BY id').all(), before);
+    assert.equal(db.prepare('PRAGMA foreign_keys').get().foreign_keys, 1);
+    assert.deepEqual(checkins.goals.forOwner(owner).map(goal => goal.id), [4]);
+    db.exec('DELETE FROM activity_records WHERE id = 4');
+    assert.equal(checkins.checkin(owner, day, '下一筆', '50').recordId, 5);
+    assert.equal(checkins.removeRecord(owner, 3), '每日回報');
+    assert.deepEqual(checkins.goals.forOwner(owner).map(goal => goal.id), [1]);
+  } finally {
+    db.close();
+  }
+});
+
+test('紀錄 ID 一律顯示為 8 位數，輸入時補不補零都可以', async t => {
+  assert.equal(formatId(1), '00000001');
+  assert.equal(formatId(12345678), '12345678');
+  assert.deepEqual(['00000001', '1', '#00000001', ' 00000042 '].map(parseId), [1, 1, 1, 42]);
+  assert.deepEqual(['0', '00000000', '000000001', 'abc', '1.5', '', null].map(parseId), [null, null, null, null, null, null, null]);
+  const state = openState(':memory:');
+  t.after(() => state.close());
+  assert.match((await invoke(state.checkins, 'remove', '1', { id: 'abc' })).content, /8 位數/);
+  assert.match((await invoke(state.checkins, 'daily', '2', { note: '做完了', goal: 'x' })).content, /8 位數/);
+});
