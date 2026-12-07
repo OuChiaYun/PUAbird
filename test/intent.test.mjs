@@ -41,7 +41,7 @@ test('模型不能用時，只用規則處理不會改資料的查詢', () => {
   assert.deepEqual(slashCommand({ command: 'goal-done', id: '3' }), { commandName: 'goal', options: { id: '3', subcommand: 'done' } });
 });
 
-test('判斷指令用自己的指示，不套情勒鳥人設', async () => {
+test('判斷指令用自己的指示，不套 PUAbird 人設', async () => {
   let prompt;
   const bird = createBird({ backend: 'codex', runCodex: async text => { prompt = text; return '{"command":"leaderboard"}'; } });
   assert.deepEqual(await bird.command({ input: '榜單' }), { command: 'leaderboard' });

@@ -22,7 +22,7 @@
 | 排程發文 | `scheduled_posts` | 22:00 榜單（key `leaderboard:<日>`）和 11:00 待辦公告（key `morning:<日>`）都先把內容存好再逐頁發送。重啟後從 `sent` 接著發，不會重複貼文。 |
 | 設定 | `leaderboard_settings` | `/bird-settings` 設定的榜單時間。 |
 | 點名 | `speaker_activity`、`rosters`、`rounds`、`calls` | 名單從 `speaker_activity` 挑出後存進 `rosters`，每人的台詞和回嘴存在 `calls`，全部點完記到 `rounds`。 |
-| 當天聊天紀錄 | `chat_messages` | 串裡每則成員訊息和鳥的回覆，用來在嗆人時翻當事人今天說過的話：他跟鳥的對話（含回嘴）和他的其他發言。只保留台灣時間當天，午夜後自動刪除；Discord 上刪除或編輯訊息時同步刪除或更新。 |
+| 當天聊天紀錄 | `chat_messages` | 串裡每則成員訊息和 PUAbird 的回覆，用來在嗆人時翻當事人今天說過的話：他跟 PUAbird 的對話（含回嘴）和他的其他發言。只保留台灣時間當天，午夜後自動刪除；Discord 上刪除或編輯訊息時同步刪除或更新。 |
 | 聊天額度 | `message_budget`、`codex_budget` | 只有 @PUAbird 聊天會扣 `message_budget`。Codex 模式由 `codex_budget` 決定目前的額度輪次。 |
 
 `sqlite_sequence` 是 SQLite 內建的 table，負責記錄 `activity_records` 的 auto-increment ID 已發到幾號，不需要手動修改。

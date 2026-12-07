@@ -419,26 +419,26 @@ async function handleInteraction(interaction) {
   const [, action, roundId, userId] = match;
   const round = Number(roundId);
   const respond = content => interaction.reply({ content, flags: MessageFlags.Ephemeral });
-  if (userId !== interaction.user.id) return respond('這是別人的回嘴按鈕，找找鳥給你的那則。');
+  if (userId !== interaction.user.id) return respond('這是別人的回嘴按鈕，找找 PUAbird 給你的那則。');
   const call = state.rollCall.get(round, userId);
   if (round !== roundAt() || !call?.posted) return respond('這輪已結束，等下次晚點名吧。');
   const turns = JSON.parse(call.turns);
   if (turns.length >= LIMIT) return respond('今晚三次回嘴都用完啦，貓頭鷹也是要休息的。');
   if (modelBudget(state).blocked) return respond(blockedNotice);
   const session = `${round}:${userId}`;
-  if (pending.has(session)) return respond('鳥還在想上一句，等一下再回嘴。');
+  if (pending.has(session)) return respond('PUAbird 還在想上一句，等一下再回嘴。');
 
   if (action === 'reply' && interaction.isButton()) {
-    const field = new TextInputBuilder().setCustomId('text').setLabel('你想對鳥說什麼？')
+    const field = new TextInputBuilder().setCustomId('text').setLabel('你想對 PUAbird 說什麼？')
       .setStyle(TextInputStyle.Paragraph).setMaxLength(500).setRequired(true);
     return interaction.showModal(new ModalBuilder().setCustomId(`bird:submit:${session}`)
-      .setTitle(`回嘴情勒鳥（剩 ${LIMIT - turns.length} 次）`)
+      .setTitle(`回嘴 PUAbird（剩 ${LIMIT - turns.length} 次）`)
       .addComponents(new ActionRowBuilder().addComponents(field)));
   }
   if (action !== 'submit' || !interaction.isModalSubmit()) return;
 
   const input = interaction.fields.getTextInputValue('text').trim();
-  if (!input) return respond('鳥沒聽到，寫一句再送出吧。');
+  if (!input) return respond('PUAbird 沒聽到，寫一句再送出吧。');
   const day = taipeiDayAt(interaction.createdTimestamp);
   pending.add(session);
   try {
@@ -453,8 +453,8 @@ async function handleInteraction(interaction) {
         input, thread: threadContext(context, userId),
       });
     } catch (error) {
-      console.error('鳥回覆失敗', error.code ?? error.message);
-      return await interaction.editReply('鳥卡住了，等一下再試。');
+      console.error('PUAbird 回覆失敗', error.code ?? error.message);
+      return await interaction.editReply('PUAbird 卡住了，等一下再試。');
     }
     if (round !== roundAt()) {
       return await interaction.editReply('這次回嘴已過期，請重新打開最新的點名。');
@@ -623,7 +623,7 @@ async function registerLeaderboardPreview() {
 }
 
 client.once(Events.ClientReady, ready => {
-  console.log(`情勒鳥已上線（${ready.user.tag}，${backend} 模式，${threads.size} 個討論串）`);
+  console.log(`PUAbird 已上線（${ready.user.tag}，${backend} 模式，${threads.size} 個討論串）`);
   const rollCalls = () => {
     const today = taipeiDayAt();
     for (const [channelId, thread] of threads) {

@@ -15,8 +15,8 @@ PUAbird 用 ES module 和 factory function 寫成，沒有 JavaScript `class`。
 | 區塊 | 內容 |
 | --- | --- |
 | Entry point | `bot.mjs` 連上 Discord、處理 event 和 scheduler。每個 thread 有一個 `Thread`，裡面有它的 `ThreadState` 和最近的接話。 |
-| Model | `createBird()` 建立 `Bird`：`bird(task, context)` 寫情勒鳥的台詞，`bird.command(context)` 判斷 @PUAbird 的話想執行哪個 slash command。 |
-| Persona | 情勒鳥的人設、各情境的 prompt、fallback 文案和禁用詞清單。`persona/index.mjs` 把它們組成送給 model 的 `instructions`。 |
+| Model | `createBird()` 建立 `Bird`：`bird(task, context)` 寫 PUAbird 的台詞，`bird.command(context)` 判斷 @PUAbird 的話想執行哪個 slash command。 |
+| Persona | PUAbird 的人設、各情境的 prompt、fallback 文案和禁用詞清單。`persona/index.mjs` 把它們組成送給 model 的 `instructions`。 |
 | Database | 每個 thread 一份 SQLite 檔案，`openState()` 打開它並組出各個 store。資料表見 [ER diagram](../er-diagram/README.md)。 |
 | Features | slash command、@PUAbird 的 intent 判斷、晚間榜單、11:00 待辦公告，以及訊息切頁、ID 格式和台灣時間這些小工具。 |
 

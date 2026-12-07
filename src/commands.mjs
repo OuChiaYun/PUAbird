@@ -9,7 +9,7 @@ import { checkinQuip, goalQuip } from './persona/lines.mjs';
 export const checkinCommands = [
   new SlashCommandBuilder().setName('leave').setDescription('退出這個討論串的每日回報與排行'),
   new SlashCommandBuilder().setName('daily').setDescription('公開登記一件完成事項')
-    .addStringOption(option => option.setName('note').setDescription('今天做了什麼，原文和鳥的回覆都會公開')
+    .addStringOption(option => option.setName('note').setDescription('今天做了什麼，原文和 PUAbird 的回覆都會公開')
       .setRequired(true).setMaxLength(250)),
   new SlashCommandBuilder().setName('goal').setDescription('登記自己的待辦')
     .addSubcommand(command => command.setName('add').setDescription('登記一件預計完成的事')
@@ -39,7 +39,7 @@ export const checkinCommands = [
   new SlashCommandBuilder().setName('bird-settings').setDescription('設定本串每日榜單時間')
     .addStringOption(option => option.setName('time').setDescription('台灣時間 HH:MM，例如 22:00')
       .setRequired(true).setMinLength(5).setMaxLength(5)),
-  new SlashCommandBuilder().setName('bird-help').setDescription('查看情勒鳥的用途和指令'),
+  new SlashCommandBuilder().setName('bird-help').setDescription('查看 PUAbird 的用途和指令'),
 ].map(command => command.setContexts(InteractionContextType.Guild));
 
 function validDate(value) {
@@ -77,7 +77,7 @@ export async function handleCheckinCommand(interaction, checkins, day, birdReply
       '- `/leaderboard` 私下查看今天所有人的進度：依完成筆數排名，列出每人的完成事項和待辦。只有你看得到。',
       '- `/my-summary` 私下看自己的完成事項和待辦，可選填完成回報的日期。',
       '- `/budget` 查剩餘的 @PUAbird 聊天額度。只有 @PUAbird 聊天會扣額度。',
-      '- 也可以直接 `@PUAbird 記錄`、`@PUAbird 幫我新增待辦 寫報告`，鳥會幫你執行最接近的指令，不扣額度。',
+      '- 也可以直接 `@PUAbird 記錄`、`@PUAbird 幫我新增待辦 寫報告`，PUAbird 會幫你執行最接近的指令，不扣額度。',
       '- `/bird-settings time:` 設定每日榜單時間（管理員）。',
       '- `/test-leaderboard` 私下預覽今晚會公開發布、附 Summary 的晚間榜單（管理員）。',
       '- `/test-reminder` 私下預覽下一次早上 11:00 會發的待辦提醒和 Note（管理員）。',

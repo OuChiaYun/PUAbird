@@ -100,7 +100,7 @@ test('同一輪儲存首次抽籤結果，且第 51 次發送無法保留額度'
   assert.equal(state.budget.remaining(DAY), 49);
 });
 
-test('實際標註鳥才啟用指定嗆人，去除重複標註', () => {
+test('實際標註 PUAbird 才啟用指定嗆人，去除重複標註', () => {
   const bot = '123456789012345678';
   const target = '876543210987654321';
   assert.equal(roastRequest(`<@${target}> 嗆一下`, bot), null);

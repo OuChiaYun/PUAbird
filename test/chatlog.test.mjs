@@ -7,7 +7,7 @@ const day = taipeiDayAt(Date.parse('2026-12-07T21:00:00+08:00'));
 const at = minutes => day + minutes * 60_000;
 const bot = '999';
 
-test('記下當事人今天跟鳥的對話和其他發言，正在回覆的那則不重複給模型', t => {
+test('記下當事人今天跟 PUAbird 的對話和其他發言，正在回覆的那則不重複給模型', t => {
   const state = openState(':memory:');
   t.after(() => state.close());
   const { chat } = state;
