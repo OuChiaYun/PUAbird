@@ -401,8 +401,9 @@ test('GitHub 留言：只回 PUAbird 自己開的 issue，跳過自己和 bot，
   const github = {
     login: async () => 'puabird',
     commentsSince: async (_, since, etag) => (etag === 'same'
-      ? { comments: null, etag }
-      : { comments: comments.filter(item => item.updated_at >= since), etag: 'same' }),
+      ? { items: null, etag }
+      : { items: comments.filter(item => item.updated_at >= since), etag: 'same' }),
+    issuesSince: async () => ({ items: [], etag: 'none' }),
     issue: async (_, number) => ({ title: `問題 ${number}`, body: '內文', user: { login: number === 1 ? 'puabird' : 'owner' } }),
     issueComments: async () => comments,
     comment: async (_, number, body) => {
@@ -428,7 +429,7 @@ test('GitHub 留言：只回 PUAbird 自己開的 issue，跳過自己和 bot，
   assert.equal(posted.length, 2, 'unchanged list (304) answers nothing');
   comments = Array.from({ length: 6 }, (_, index) => comment(10 + index, 'owner', 1, 20 + index));
   const again = createIssueWatcher({
-    github: { ...github, commentsSince: async () => ({ comments, etag: 'x' }) },
+    github: { ...github, commentsSince: async () => ({ items: comments, etag: 'x' }) },
     repo: 'o/r', statePath, today: () => 0, now: () => Date.parse(at(0)),
     bird: async () => '再修一下',
   });
@@ -444,4 +445,54 @@ test('GitHub 回覆可以比較長，程式碼區塊裡的 @ 保留，其他 @ �
   const line = await bird('GitHub issue 回覆', {});
   assert.match(line, /＠someone/);
   assert.match(line, /```python\n@app\.route/);
+});
+
+test('GitHub 標註：別人的 issue／PR 裡標到 PUAbird 才回，PR 內文標它時會附上 diff', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'puabird-mentions-'));
+  const statePath = join(dir, 'state.json');
+  const at = minute => new Date(Date.UTC(2026, 11, 7, 8, minute)).toISOString();
+  const user = login => ({ login, type: 'User' });
+  const comments = [
+    { id: 1, user: user('owner'), issue_url: 'https://api.github.com/repos/o/r/issues/3', body: '沒標任何人',
+      created_at: at(10), updated_at: at(10), author_association: 'OWNER' },
+    { id: 2, user: user('owner'), issue_url: 'https://api.github.com/repos/o/r/issues/3', body: '@PUAbird-Ops 幫看一下',
+      created_at: at(11), updated_at: at(11), author_association: 'OWNER' },
+    { id: 3, user: user('owner'), issue_url: 'https://api.github.com/repos/o/r/issues/3', body: 'email a@puabird-ops.dev 不算',
+      created_at: at(12), updated_at: at(12), author_association: 'OWNER' },
+  ];
+  const pull = { id: 900, number: 4, title: '修登入', body: '請 @puabird-ops review', user: user('friend'),
+    author_association: 'COLLABORATOR', created_at: at(13), updated_at: at(13), pull_request: {} };
+  const contexts = [];
+  const posted = [];
+  const notices = [];
+  const watch = createIssueWatcher({
+    github: {
+      login: async () => 'puabird-ops',
+      commentsSince: async () => ({ items: comments, etag: 'a' }),
+      issuesSince: async () => ({ items: [pull], etag: 'b' }),
+      issue: async (_, number) => ({ number, title: '別人的 issue', body: '', user: user('owner') }),
+      issueComments: async () => [],
+      pullDiff: async () => 'diff --git a/src/login.mjs b/src/login.mjs\n+bug',
+      comment: async (_, number, body) => {
+        posted.push({ number, body });
+        return `https://github.com/o/r/issues/${number}`;
+      },
+    },
+    repo: 'o/r', statePath, today: () => 0, now: () => Date.parse(at(0)),
+    bird: async (_, context) => {
+      contexts.push(context);
+      return '看過了';
+    },
+    notify: async notice => notices.push(notice),
+  });
+  await watch();
+  assert.deepEqual(posted, [{ number: 3, body: '@owner 看過了' }, { number: 4, body: '@friend 看過了' }]);
+  assert.equal(contexts[0].kind, 'issue');
+  assert.equal(contexts[0].ownIssue, false);
+  assert.equal(contexts[1].kind, 'pull request');
+  assert.match(contexts[1].diff, /src\/login\.mjs/);
+  assert.equal(contexts[1].trusted, true);
+  assert.deepEqual(notices.map(notice => [notice.reason, notice.pullRequest]), [['mention', false], ['mention', true]]);
+  unlinkSync(statePath);
+  rmdirSync(dir);
 });

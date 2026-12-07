@@ -665,16 +665,18 @@ async function registerLeaderboardPreview() {
 client.once(Events.ClientReady, ready => {
   console.log(`PUAbird 已上線（${ready.user.tag}，${backend} 模式，${threads.size} 個討論串）`);
   if (issues.enabled) {
-    // Replies to comments on PUAbird's own issues and tells the first thread about them.
+    // Replies on GitHub (its own issues, and wherever it is @-mentioned) and tells the first thread.
     const [firstThreadId, firstThread] = threads.entries().next().value;
     const watchIssues = createIssueWatcher({
       github, repo: githubRepo, today: () => taipeiDayAt(),
       statePath: 'data/github-issues.json',
       bird: (task, context) => generateReply(firstThread.state, task, context),
-      notify: async ({ commenter, number, title, url }) => {
+      notify: async ({ commenter, number, title, url, pullRequest, reason }) => {
         const channel = await client.channels.fetch(firstThreadId);
+        const where = `${pullRequest ? 'PR' : 'issue'} #${number}「${escapeMarkdown(title)}」`;
+        const what = reason === 'mention' ? `在 ${where} 標了 PUAbird` : `回了 ${where}`;
         await channel.send({
-          content: `GitHub 上 **${escapeMarkdown(commenter)}** 回了 issue #${number}「${escapeMarkdown(title)}」，PUAbird 已經去回他了：<${url}>`,
+          content: `GitHub 上 **${escapeMarkdown(commenter)}** ${what}，PUAbird 已經去回他了：<${url}>`,
           allowedMentions: { parse: [] },
         });
       },
