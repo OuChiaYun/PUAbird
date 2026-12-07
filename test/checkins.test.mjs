@@ -5,7 +5,7 @@ import { MessageFlags, PermissionFlagsBits, PermissionsBitField } from 'discord.
 import { checkinCommands, handleCheckinCommand } from '../src/commands.mjs';
 import { openCheckins } from '../src/db/checkins.mjs';
 import { openState } from '../src/db/index.mjs';
-import { goalBoard, goalDeadline, morningGoalTime } from '../src/goals.mjs';
+import { buildMorningBoard, goalBoard, goalDeadline, morningGoalTime, nextMorningAt } from '../src/goals.mjs';
 import { formatId, parseId } from '../src/ids.mjs';
 import { buildDailyLeaderboard, noteOf, scheduledLeaderboardDay } from '../src/leaderboard.mjs';
 import { noteFallback } from '../src/persona/lines.mjs';
@@ -410,4 +410,28 @@ test('紀錄 ID 一律顯示為 8 位數，輸入時補不補零都可以', asyn
   t.after(() => state.close());
   assert.match((await invoke(state.checkins, 'remove', '1', { id: 'abc' })).content, /8 位數/);
   assert.match((await invoke(state.checkins, 'goal', '2', { action: 'done', id: 'x' })).content, /8 位數/);
+});
+
+test('早上的待辦公告最後附一則 Note，模型失敗時用備用句，/test-reminder 預覽下一次 11:00', async () => {
+  const hour = 3_600_000;
+  assert.equal(nextMorningAt(day + 10 * hour, day), day + 11 * hour);
+  assert.equal(nextMorningAt(day + 11 * hour, day), day + DAY + 11 * hour);
+  const goals = [
+    { id: 1, owner: '111', title: '寫報告', due: day + 10 * hour },
+    { id: 2, owner: '222', title: '修 CI', due: day + DAY },
+  ];
+  let seen;
+  const pages = await buildMorningBoard(goals, async (task, context) => {
+    assert.equal(task, '早晨待辦 Note');
+    seen = context;
+    return '我不會再提醒你們了。明天 11:00 見。';
+  }, day + 11 * hour, ['昨天的 Note']);
+  assert.deepEqual(seen, {
+    goals: [{ title: '寫報告', overdue: true }, { title: '修 CI', overdue: false }],
+    recentNotes: ['昨天的 Note'],
+  });
+  assert.match(pages[0], /^\*\*早安，大家今天的待辦｜2 件\*\*\n\n\*\*<@111>\*\*\n- #00000001 寫報告｜截止 <t:\d+:f>（已逾期）\n\n\*\*<@222>\*\*\n- #00000002 修 CI[^\n]*\n\n\*\*Note\*\*\n我不會再提醒你們了。明天 11:00 見。$/);
+  const fallback = await buildMorningBoard(goals, async () => { throw new Error('offline'); }, day + 11 * hour);
+  assert.match(fallback.at(-1), /\*\*Note\*\*\n\S/);
+  assert.ok(checkinCommands.some(command => command.name === 'test-reminder'));
 });

@@ -12,7 +12,7 @@ import { backend, channelIds, codexBin, key, model, token } from './config.mjs';
 import { MESSAGE_LIMIT } from './db/budget.mjs';
 import { openState } from './db/index.mjs';
 import { LIMIT } from './db/rollcall.mjs';
-import { goalBoard, morningGoalTime } from './goals.mjs';
+import { buildMorningBoard, nextMorningAt, morningGoalTime } from './goals.mjs';
 import { commandContext, looksLikeCommand, messageInteraction, ruleCommand, slashCommand } from './intent.mjs';
 import { buildDailyLeaderboard, noteOf, scheduledLeaderboardDay } from './leaderboard.mjs';
 import { BUDGETED_TASK, createBird, generateWithBudget, parseMentionReply } from './model/bird.mjs';
@@ -267,7 +267,12 @@ function recentNotes(state) {
   return state.checkins.posts.latest('leaderboard', 7).map(noteOf).filter(Boolean);
 }
 
-// Every day at 11:00 Taipei time, posts everyone's open goals and mentions their owners.
+// The Notes of the last week of morning boards.
+function recentMorningNotes(state) {
+  return state.checkins.posts.latest('morning', 7).map(noteOf).filter(Boolean);
+}
+
+// Every day at 11:00 Taipei time, posts everyone's open goals and a Note, and mentions the owners.
 async function publishGoalAnnouncements(channelId, thread) {
   if (thread.goalsRunning || !client.isReady() || !thread.state.checkins.tracking()) return;
   const now = Date.now();
@@ -284,7 +289,10 @@ async function publishGoalAnnouncements(channelId, thread) {
     if (!run) {
       const open = goals.list();
       // No open goals: save an empty run so the day counts as done without posting.
-      posts.save(key, open.length ? goalBoard(open, '早安，大家今天的待辦', Date.now()) : []);
+      posts.save(key, open.length
+        ? await buildMorningBoard(open, (task, context) => generateReply(thread.state, task, context), Date.now(),
+          recentMorningNotes(thread.state))
+        : []);
     }
     const { pages, sent } = posts.get(key);
     for (let index = sent; index < pages.length; index++) {
@@ -355,6 +363,22 @@ async function handleInteraction(interaction) {
     const day = taipeiDayAt(interaction.createdTimestamp);
     if (interaction.commandName === 'budget') {
       return interaction.reply({ content: budgetText(thread.state, interaction.createdTimestamp), flags: MessageFlags.Ephemeral });
+    }
+    if (interaction.commandName === 'test-reminder') {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const at = nextMorningAt(Date.now(), taipeiDayAt());
+      const open = thread.state.checkins.goals.list();
+      if (!open.length) {
+        return interaction.editReply({ content: `<t:${Math.floor(at / 1000)}:f> 的待辦提醒預覽：目前沒有人有待辦，那天早上不會發文。` });
+      }
+      const pages = await buildMorningBoard(open, (task, context) => generateReply(thread.state, task, context), at,
+        recentMorningNotes(thread.state), `待辦提醒預覽（只有你看得到，正式版 <t:${Math.floor(at / 1000)}:f> 發布並 @ 有待辦的人）`);
+      const [first, ...rest] = pages;
+      await interaction.editReply({ content: first, allowedMentions: noMentions, flags: MessageFlags.SuppressEmbeds });
+      for (const content of rest) {
+        await interaction.followUp({ content, allowedMentions: noMentions, flags: MessageFlags.Ephemeral | MessageFlags.SuppressEmbeds });
+      }
+      return;
     }
     if (interaction.commandName === 'test-leaderboard') {
       if (!canManageLeaderboard(interaction)) {

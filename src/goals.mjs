@@ -1,6 +1,7 @@
 // Goal deadlines and the goal boards posted at 11:00 and after the evening leaderboard.
 import { escapeMarkdown } from 'discord.js';
 import { formatId } from './ids.mjs';
+import { morningNoteFallback } from './persona/lines.mjs';
 
 const hour = 3_600_000;
 
@@ -38,4 +39,25 @@ export function goalBoard(rows, heading, now) {
     owner = goal.owner;
   }
   return pages;
+}
+
+// The 11:00 post: everyone's open goals, then a Note. now is the time the board is for, so
+// overdue marks match that moment; recentNotes are the Notes of the last few mornings.
+export async function buildMorningBoard(goals, bird, now, recentNotes = [], heading = '早安，大家今天的待辦') {
+  const pages = goalBoard(goals, heading, now);
+  const note = await bird('早晨待辦 Note', {
+    goals: goals.map(goal => ({ title: goal.title, overdue: goal.due <= now })),
+    recentNotes,
+  }).catch(() => null);
+  const section = `**Note**\n${note || morningNoteFallback()}`;
+  if (pages.at(-1).length + 2 + section.length <= 2000) pages[pages.length - 1] += `\n\n${section}`;
+  else pages.push(section);
+  return pages;
+}
+
+// The next time the 11:00 board goes out: today's if it has not happened yet, otherwise tomorrow's.
+export function nextMorningAt(now, today) {
+  const [hourOfDay, minute] = morningGoalTime.split(':').map(Number);
+  const todays = today + (hourOfDay * 60 + minute) * 60_000;
+  return now < todays ? todays : todays + 24 * hour;
 }

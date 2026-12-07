@@ -87,3 +87,15 @@ const noteLines = [
 export function noteFallback(random = randomInt) {
   return noteLines[random(noteLines.length)];
 }
+
+// 早上待辦公告的 Note，模型寫不出來時用。
+const morningNoteLines = [
+  '早起的鳥兒有蟲吃，早起的待辦還是待辦。我不會再提醒你們了。（明天 11:00 見）',
+  '成功的路上並不擁擠，因為大家都卡在待辦清單上。我一直在看著，只是沒說。',
+  '只要每天進步一點點，總有一天會發現進步的不是你，是逾期天數。這是最後一次提醒，大概。',
+  '你可以選擇不做，我也可以選擇每天早上 11:00 準時出現。我們看誰比較有毅力。',
+];
+
+export function morningNoteFallback(random = randomInt) {
+  return morningNoteLines[random(morningNoteLines.length)];
+}
