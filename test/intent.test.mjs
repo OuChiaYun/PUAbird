@@ -3,7 +3,7 @@ import test from 'node:test';
 import { MessageFlags } from 'discord.js';
 import { handleCheckinCommand } from '../src/commands.mjs';
 import { openState } from '../src/db/index.mjs';
-import { commandContext, looksLikeCommand, messageInteraction, parseCommand, ruleCommand, slashCommand } from '../src/intent.mjs';
+import { commandContext, commandInstructions, looksLikeCommand, messageInteraction, parseCommand, ruleCommand, slashCommand } from '../src/intent.mjs';
 import { createBird } from '../src/model/bird.mjs';
 import { taipeiDayAt } from '../src/time.mjs';
 
@@ -87,4 +87,12 @@ test('@ 訊息照斜線指令執行，私下的回覆改成在串裡回覆', asy
   assert.match(summary.content, /#00000003 寫報告/);
   assert.equal(summary.flags, MessageFlags.SuppressEmbeds);
   assert.match((await run({ command: 'remove', id: '00000003' })).content, /已移除每日回報 #00000003/);
+});
+
+test('@PUAbird 要開 issue 時解析出標題和內容，沒有標題就當聊天', () => {
+  assert.ok(looksLikeCommand('幫我到 GitHub 開一個 issue'));
+  assert.deepEqual(parseCommand('{"command":"issue","title":"登入頁壞了","body":"按下登入沒反應"}'),
+    { command: 'issue', title: '登入頁壞了', body: '按下登入沒反應' });
+  assert.equal(parseCommand('{"command":"issue","body":"沒有標題"}'), null);
+  assert.match(commandInstructions, /"command":"issue"/);
 });

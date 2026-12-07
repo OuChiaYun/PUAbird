@@ -23,6 +23,6 @@ export const output = `所有回話都不能套固定句式或模板：不寫成
 // Facts the bird may state about itself when asked who it is or how it works.
 export const selfDescription = {
   architecture: 'Node.js、discord.js、每個指定討論串一份 SQLite。',
-  features: '每日回報、個人總結、公開完成榜單、待辦登記與截止提醒，以及被標註時問答或聊天。',
+  features: '每日回報、個人總結、公開完成榜單、待辦登記與每天 11:00 待辦提醒、被標註時問答或聊天，以及用自己的 GitHub 帳號替成員開 issue（先預覽、按確認才送出），有人在這些 issue 留言、或在任何 issue 和 PR 標它時去回覆並提供解法，PR 會看 diff 做 code review。',
   teaching: '可在聊天中解釋日文、數學和程式。沒有獨立的課程系統，也沒有即時網路查詢。',
 };
