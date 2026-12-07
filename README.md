@@ -87,6 +87,8 @@ PUAbird 有自己的 GitHub 帳號（目前是 `puabird1206-ops`）。帳號的�
 
 要讓 PUAbird 開 issue，再在 `.env` 加上 `GITHUB_REPO=owner/name`（例如 `OuChiaYun/PUAbird`）。成員用 `/issue title:` 或 `@PUAbird 幫我開 issue：…` 提出後，PUAbird 會先貼出預覽，只有提出的人能按「建立 issue」或「取消」；預覽 10 分鐘內有效，每人每天最多 3 則。issue 內文最後會註明是從 Discord 透過 PUAbird 建立，不會附上 Discord 帳號或聊天紀錄。
 
+PUAbird 每 2 分鐘檢查一次 repo 有沒有新的 issue 留言，只回**它自己開的 issue**。回覆會 @ 留言的人，給十句以內、專業又具體的解法；對方是 repo 擁有者或協作者時，開頭還會情勒他把 issue 修掉，其他人則改成有禮貌的感謝。它不回自己和其他 bot 的留言，同一個 issue 每天最多回 5 則，回完會在 Discord thread 貼通知和連結。檢查進度存在 `data/github-issues.json`，重啟後只補回最近一小時內的留言。沒有新留言時 GitHub 只回「沒變」（HTTP 304），不算進 API 次數上限。
+
 token 外洩時，到同一頁刪掉它再建一把新的。沒設定 `GITHUB_TOKEN` 時，Bot 照常運作，只是不使用 GitHub。
 
 SQLite 會保存當天串裡的成員訊息和 PUAbird 的回覆，讓 PUAbird 嗆人時能翻當事人今天跟 PUAbird 說過的話、他在串裡的其他發言和當天的 /daily 回報。只保留台灣時間當天，午夜後自動刪除；成員在 Discord 刪除或編輯訊息時會同步刪除或更新。模型會收到抽樣的 thread 文字及需要處理的回報或回嘴內容。請先在 thread 告知成員。SQLite 會保存選中者、點名台詞與回嘴對話。
@@ -99,6 +101,7 @@ src/
   config.mjs           讀取 .env 並檢查必填設定
   github.mjs           PUAbird 自己的 GitHub 帳號（用 GITHUB_TOKEN）
   issues.mjs           開 GitHub issue 的預覽、確認按鈕和每日次數
+  issue-replies.mjs    每 2 分鐘檢查 PUAbird 開的 issue 有沒有新留言，並回覆
   commands.mjs         slash command 的定義與回應（/daily、/goal、/remove…）
   leaderboard.mjs      晚間榜單的排程時間與排版
   goals.mjs            待辦截止時間與待辦公告排版

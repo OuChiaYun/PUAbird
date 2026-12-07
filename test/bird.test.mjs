@@ -10,6 +10,7 @@ import { openCodexBudget } from '../src/db/budget.mjs';
 import { openState } from '../src/db/index.mjs';
 import { createGitHub } from '../src/github.mjs';
 import { createIssueDesk } from '../src/issues.mjs';
+import { createIssueWatcher } from '../src/issue-replies.mjs';
 import { instructions as instructionsPrompt } from '../src/persona/index.mjs';
 import { BUDGETED_TASK, createBird, generateWithBudget, parseMentionReply } from '../src/model/bird.mjs';
 import { codexLimitSnapshot, createCodexLimitsReader } from '../src/model/codex.mjs';
@@ -377,4 +378,70 @@ test('GitHub：用 token 對指定 repo 開 issue', async () => {
   });
   assert.equal(await github.createIssue('o/r', '標題', '內容'), 'https://github.com/o/r/issues/7');
   assert.deepEqual(seen, { url: 'https://api.github.com/repos/o/r/issues', method: 'POST', body: { title: '標題', body: '內容' } });
+});
+
+test('GitHub 留言：只回 PUAbird 自己開的 issue，跳過自己和 bot，每個 issue 每天最多 5 則', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'puabird-issues-'));
+  const statePath = join(dir, 'state.json');
+  const at = minute => new Date(Date.UTC(2026, 11, 7, 8, minute)).toISOString();
+  const comment = (id, login, issue, minute, extra = {}) => ({
+    id, user: { login, type: 'User' }, issue_url: `https://api.github.com/repos/o/r/issues/${issue}`,
+    created_at: at(minute), updated_at: at(minute), body: `留言 ${id}`, author_association: 'OWNER', ...extra,
+  });
+  let comments = [
+    comment(1, 'owner', 1, 10),
+    comment(2, 'stranger', 1, 11, { author_association: 'NONE' }),
+    comment(3, 'puabird', 1, 12),
+    comment(4, 'dependabot', 1, 13, { user: { login: 'dependabot', type: 'Bot' } }),
+    comment(5, 'owner', 2, 14),
+  ];
+  const posted = [];
+  const contexts = [];
+  const notices = [];
+  const github = {
+    login: async () => 'puabird',
+    commentsSince: async (_, since, etag) => (etag === 'same'
+      ? { comments: null, etag }
+      : { comments: comments.filter(item => item.updated_at >= since), etag: 'same' }),
+    issue: async (_, number) => ({ title: `問題 ${number}`, body: '內文', user: { login: number === 1 ? 'puabird' : 'owner' } }),
+    issueComments: async () => comments,
+    comment: async (_, number, body) => {
+      posted.push({ number, body });
+      return `https://github.com/o/r/issues/${number}#c${posted.length}`;
+    },
+  };
+  const watch = createIssueWatcher({
+    github, repo: 'o/r', statePath, today: () => 0, now: () => Date.parse(at(0)),
+    bird: async (task, context) => {
+      assert.equal(task, 'GitHub issue 回覆');
+      contexts.push(context);
+      return `解法 ${contexts.length}`;
+    },
+    notify: async notice => notices.push(notice),
+  });
+  await watch();
+  assert.deepEqual(posted.map(item => item.body), ['@owner 解法 1', '@stranger 解法 2']);
+  assert.deepEqual(contexts.map(context => context.trusted), [true, false]);
+  assert.deepEqual(contexts[1].comments.map(item => item.author), ['owner']);
+  assert.deepEqual(notices.map(notice => notice.commenter), ['owner', 'stranger']);
+  await watch();
+  assert.equal(posted.length, 2, 'unchanged list (304) answers nothing');
+  comments = Array.from({ length: 6 }, (_, index) => comment(10 + index, 'owner', 1, 20 + index));
+  const again = createIssueWatcher({
+    github: { ...github, commentsSince: async () => ({ comments, etag: 'x' }) },
+    repo: 'o/r', statePath, today: () => 0, now: () => Date.parse(at(0)),
+    bird: async () => '再修一下',
+  });
+  await again();
+  assert.equal(posted.length, 2 + 5);
+  unlinkSync(statePath);
+  rmdirSync(dir);
+});
+
+test('GitHub 回覆可以比較長，程式碼區塊裡的 @ 保留，其他 @ 不會標到人', async () => {
+  const answer = '可能是 decorator 寫錯，@someone 你看一下：\n```python\n@app.route("/")\ndef home(): ...\n```';
+  const bird = createBird({ backend: 'codex', runCodex: async () => answer });
+  const line = await bird('GitHub issue 回覆', {});
+  assert.match(line, /＠someone/);
+  assert.match(line, /```python\n@app\.route/);
 });

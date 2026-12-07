@@ -13,6 +13,7 @@ import { MESSAGE_LIMIT } from './db/budget.mjs';
 import { openState } from './db/index.mjs';
 import { LIMIT } from './db/rollcall.mjs';
 import { createGitHub } from './github.mjs';
+import { createIssueWatcher } from './issue-replies.mjs';
 import { createIssueDesk } from './issues.mjs';
 import { buildMorningBoard, goalBoard, morningGoalTime, nextMorningAt } from './goals.mjs';
 import { commandContext, looksLikeCommand, messageInteraction, ruleCommand, slashCommand } from './intent.mjs';
@@ -663,6 +664,25 @@ async function registerLeaderboardPreview() {
 
 client.once(Events.ClientReady, ready => {
   console.log(`PUAbird 已上線（${ready.user.tag}，${backend} 模式，${threads.size} 個討論串）`);
+  if (issues.enabled) {
+    // Replies to comments on PUAbird's own issues and tells the first thread about them.
+    const [firstThreadId, firstThread] = threads.entries().next().value;
+    const watchIssues = createIssueWatcher({
+      github, repo: githubRepo, today: () => taipeiDayAt(),
+      statePath: 'data/github-issues.json',
+      bird: (task, context) => generateReply(firstThread.state, task, context),
+      notify: async ({ commenter, number, title, url }) => {
+        const channel = await client.channels.fetch(firstThreadId);
+        await channel.send({
+          content: `GitHub 上 **${escapeMarkdown(commenter)}** 回了 issue #${number}「${escapeMarkdown(title)}」，PUAbird 已經去回他了：<${url}>`,
+          allowedMentions: { parse: [] },
+        });
+      },
+    });
+    const watch = () => void watchIssues().catch(error => console.error('檢查 GitHub 留言失敗', error.message));
+    watch();
+    setInterval(watch, 120_000);
+  }
   if (github) {
     void github.login()
       .then(login => console.log(`GitHub 帳號：${login}`))
