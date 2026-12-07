@@ -12,7 +12,7 @@ import { backend, channelIds, codexBin, key, model, token } from './config.mjs';
 import { MESSAGE_LIMIT } from './db/budget.mjs';
 import { openState } from './db/index.mjs';
 import { LIMIT } from './db/rollcall.mjs';
-import { buildMorningBoard, nextMorningAt, morningGoalTime } from './goals.mjs';
+import { buildMorningBoard, goalBoard, morningGoalTime, nextMorningAt } from './goals.mjs';
 import { commandContext, looksLikeCommand, messageInteraction, ruleCommand, slashCommand } from './intent.mjs';
 import { buildDailyLeaderboard, noteOf, scheduledLeaderboardDay } from './leaderboard.mjs';
 import { BUDGETED_TASK, createBird, generateWithBudget, parseMentionReply } from './model/bird.mjs';
