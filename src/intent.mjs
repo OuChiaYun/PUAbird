@@ -5,7 +5,7 @@ import { MessageFlags } from 'discord.js';
 import { formatId } from './ids.mjs';
 
 // Only messages that mention records, goals, the board, the budget or help are worth asking about.
-const commandWords = /紀錄|記錄|待辦|目標|todo|goal|daily|回報|進度|完成|做完|搞定|刪|移除|榜單|排行|leaderboard|summary|總結|額度|budget|指令|怎麼用|help|登記|新增|加一個|截止|issue|github|bug|建議/i;
+const commandWords = /紀錄|記錄|待辦|目標|todo|goal|daily|回報|進度|完成|做完|搞定|刪|移除|榜單|排行|leaderboard|summary|總結|額度|budget|指令|怎麼用|help|登記|新增|加一個|截止/i;
 
 export function looksLikeCommand(input) {
   return commandWords.test(input);
@@ -21,21 +21,19 @@ export const commandInstructions = `你幫 Discord bot 判斷使用者 @PUAbird 
 {"command":"remove","id":"紀錄 ID"}：刪除、移除一筆自己的回報或待辦。
 {"command":"budget"}：問 @PUAbird 聊天額度還剩多少。
 {"command":"bird-help"}：問有哪些指令、怎麼用。
-{"command":"issue","title":"issue 標題，80 字內","body":"issue 內容，可省略"}：要你到 GitHub repo 開 issue、回報 bug 或提功能建議。
 {"command":"none"}：其他情況，包括閒聊、提問、吐槽，或只是提到這些字但沒有要執行。
 規則：
 - 意思不明確、缺少必要內容，或只是在聊天時，一律輸出 none。
 - note、title 用使用者自己的話，去掉「幫我記」「新增待辦」這類指令詞，不要改寫或加料。
-- issue 只在使用者明確要你開 issue、或要把 bug／建議回報到 GitHub 時才用。title 把他要回報的事整理成一句清楚的標題，body 放他描述的細節，別加他沒說的內容；他只說要隨便開一個測試用的 issue 時，title 寫成說明這是測試的簡短標題。
 - 「完成某待辦」時，從 goals 裡找出他指的那筆並填它的 id；找不到或有多筆可能時輸出 none。
 - remove 只在使用者明確說要刪除或移除，且從 records 或 goals 能確定是哪一筆時才用，否則輸出 none。
 - 時間以 now（台灣時間）為準，換算成 deadline 或 date 的格式。`;
 
-const limits = { note: 250, title: 120, deadline: 16, id: 9, date: 8, body: 2000 };
-const required = { daily: ['note'], 'goal-add': ['title'], 'goal-done': ['id'], remove: ['id'], issue: ['title'] };
+const limits = { note: 250, title: 120, deadline: 16, id: 9, date: 8 };
+const required = { daily: ['note'], 'goal-add': ['title'], 'goal-done': ['id'], remove: ['id'] };
 const fields = {
   'my-summary': ['date'], leaderboard: [], daily: ['note'], 'goal-add': ['title', 'deadline'],
-  'goal-done': ['id', 'note'], remove: ['id'], budget: [], 'bird-help': [], issue: ['title', 'body'],
+  'goal-done': ['id', 'note'], remove: ['id'], budget: [], 'bird-help': [],
 };
 
 // Reads the model's JSON line. Anything unexpected becomes null, which means "just chat".

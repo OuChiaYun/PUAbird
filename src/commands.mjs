@@ -35,9 +35,6 @@ export const checkinCommands = [
     .addBooleanOption(option => option.setName('sample').setDescription('用兩位虛構成員測試')),
   new SlashCommandBuilder().setName('test-reminder').setDescription('管理員：私下預覽下一次早上 11:00 會發的待辦提醒')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageThreads),
-  new SlashCommandBuilder().setName('issue').setDescription('用 PUAbird 的 GitHub 帳號開 issue（會先給你預覽確認）')
-    .addStringOption(option => option.setName('title').setDescription('issue 標題').setRequired(true).setMaxLength(120))
-    .addStringOption(option => option.setName('body').setDescription('issue 內容，可省略').setMaxLength(2000)),
   new SlashCommandBuilder().setName('budget').setDescription('查詢本串還剩幾則 @PUAbird 聊天額度'),
   new SlashCommandBuilder().setName('bird-settings').setDescription('設定本串每日榜單時間')
     .addStringOption(option => option.setName('time').setDescription('台灣時間 HH:MM，例如 22:00')
@@ -84,7 +81,6 @@ export async function handleCheckinCommand(interaction, checkins, day, birdReply
       '- `/bird-settings time:` 設定每日榜單時間（管理員）。',
       '- `/test-leaderboard` 私下預覽今晚會公開發布、附 Summary 的晚間榜單（管理員）。',
       '- `/test-reminder` 私下預覽下一次早上 11:00 會發的待辦提醒和 Note（管理員）。',
-      '- `/issue title:` 用 PUAbird 的 GitHub 帳號開 issue，也可以 `@PUAbird 幫我開 issue：…`。會先給你預覽，按「建立 issue」才會送出。',
       '',
       `台灣時間每天 ${morningGoalTime} 公布並 @ 所有人還沒完成的待辦，**${checkins.leaderboardTime()}** 發布晚間榜單和剩餘待辦。`,
     ].join('\n'));

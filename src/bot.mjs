@@ -8,13 +8,10 @@ import {
 } from 'discord.js';
 import { chatWindow, roastRequest, selectMembers, threadContext } from './chat.mjs';
 import { canManageLeaderboard, checkinCommands, handleCheckinCommand } from './commands.mjs';
-import { backend, channelIds, codexBin, githubRepo, githubToken, key, model, token } from './config.mjs';
+import { backend, channelIds, codexBin, key, model, token } from './config.mjs';
 import { MESSAGE_LIMIT } from './db/budget.mjs';
 import { openState } from './db/index.mjs';
 import { LIMIT } from './db/rollcall.mjs';
-import { createGitHub } from './github.mjs';
-import { createIssueWatcher } from './issue-replies.mjs';
-import { createIssueDesk } from './issues.mjs';
 import { buildMorningBoard, goalBoard, morningGoalTime, nextMorningAt } from './goals.mjs';
 import { commandContext, looksLikeCommand, messageInteraction, ruleCommand, slashCommand } from './intent.mjs';
 import { buildDailyLeaderboard, noteOf, scheduledLeaderboardDay } from './leaderboard.mjs';
@@ -46,9 +43,6 @@ const replyBackend = {
 }[backend];
 const readCodexLimits = backend === 'codex' ? createCodexLimitsReader({ bin: codexBin }) : null;
 const activeCodexGenerations = new Map();
-const github = createGitHub(githubToken);
-const issues = createIssueDesk({ github, repo: githubRepo, today: () => taipeiDayAt() });
-
 const client = new Client({
   intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent],
   // Delete and edit events also arrive for messages sent before the bot started.
@@ -338,13 +332,6 @@ function runCheckinCommand(thread, interaction, day) {
 
 // "@PUAbird 我今天的紀錄" and the like: runs the command the member means and returns true, or
 // returns false so the message is handled as chat. Works even when the chat budget is used up.
-// The preview with Create / Cancel buttons, or why an issue cannot be opened now.
-function issueProposal(userId, title, body) {
-  if (!issues.enabled) return { content: 'PUAbird 還沒設定 GitHub（.env 要有 GITHUB_TOKEN 和 GITHUB_REPO），現在開不了 issue。' };
-  const proposal = issues.propose(userId, title, body);
-  return proposal.error ? { content: proposal.error } : proposal.message;
-}
-
 async function runMentionCommand(thread, message, input) {
   if (!looksLikeCommand(input)) return false;
   const { checkins } = thread.state;
@@ -360,31 +347,11 @@ async function runMentionCommand(thread, message, input) {
     command = ruleCommand(input);
   }
   if (!command || command.command === 'none') return false;
-  if (command.command === 'issue') {
-    await message.reply({ ...issueProposal(message.author.id, command.title, command.body),
-      allowedMentions: { parse: [], repliedUser: false }, flags: MessageFlags.SuppressEmbeds });
-    return true;
-  }
   const { commandName, options } = slashCommand(command);
   const interaction = messageInteraction(message, commandName, options);
   if (commandName === 'budget') await interaction.reply({ content: budgetText(thread.state, Date.now()) });
   else await runCheckinCommand(thread, interaction, day);
   return true;
-}
-
-async function pressIssueButton(interaction, key, action) {
-  let result;
-  try {
-    result = await issues.press(key, action, interaction.user.id);
-  } catch (error) {
-    console.error('開 GitHub issue 失敗', error.message);
-    return interaction.reply({ content: 'GitHub 那邊出錯了，issue 沒有開成，等一下再試。', flags: MessageFlags.Ephemeral });
-  }
-  if (result.error) return interaction.reply({ content: result.error, flags: MessageFlags.Ephemeral });
-  const content = result.cancelled
-    ? '已取消，沒有開 issue。'
-    : `已用 PUAbird 的 GitHub 帳號開好 issue：**${escapeMarkdown(result.title)}**\n${result.url}`;
-  return interaction.update({ content, components: [], allowedMentions: { parse: [] } });
 }
 
 async function handleInteraction(interaction) {
@@ -396,11 +363,6 @@ async function handleInteraction(interaction) {
     const day = taipeiDayAt(interaction.createdTimestamp);
     if (interaction.commandName === 'budget') {
       return interaction.reply({ content: budgetText(thread.state, interaction.createdTimestamp), flags: MessageFlags.Ephemeral });
-    }
-    if (interaction.commandName === 'issue') {
-      const proposal = issueProposal(interaction.user.id, interaction.options.getString('title'),
-        interaction.options.getString('body') ?? '');
-      return interaction.reply({ ...proposal, flags: MessageFlags.SuppressEmbeds });
     }
     if (interaction.commandName === 'test-reminder') {
       if (!canManageLeaderboard(interaction)) {
@@ -451,8 +413,6 @@ async function handleInteraction(interaction) {
     return runCheckinCommand(thread, interaction, day);
   }
   if (!thread || !(interaction.isButton() || interaction.isModalSubmit())) return;
-  const issueButton = /^bird:issue:(create|cancel):([0-9a-f]{12})$/.exec(interaction.customId);
-  if (issueButton && interaction.isButton()) return pressIssueButton(interaction, issueButton[2], issueButton[1]);
   const { state, pending } = thread;
   const match = /^bird:(reply|submit):(\d{13}):(\d{17,20})$/.exec(interaction.customId);
   if (!match) return;
@@ -664,32 +624,6 @@ async function registerLeaderboardPreview() {
 
 client.once(Events.ClientReady, ready => {
   console.log(`PUAbird 已上線（${ready.user.tag}，${backend} 模式，${threads.size} 個討論串）`);
-  if (issues.enabled) {
-    // Replies on GitHub (its own issues, and wherever it is @-mentioned) and tells the first thread.
-    const [firstThreadId, firstThread] = threads.entries().next().value;
-    const watchIssues = createIssueWatcher({
-      github, repo: githubRepo, today: () => taipeiDayAt(),
-      statePath: 'data/github-issues.json',
-      bird: (task, context) => generateReply(firstThread.state, task, context),
-      notify: async ({ commenter, number, title, url, pullRequest, reason }) => {
-        const channel = await client.channels.fetch(firstThreadId);
-        const where = `${pullRequest ? 'PR' : 'issue'} #${number}「${escapeMarkdown(title)}」`;
-        const what = reason === 'mention' ? `在 ${where} 標了 PUAbird` : `回了 ${where}`;
-        await channel.send({
-          content: `GitHub 上 **${escapeMarkdown(commenter)}** ${what}，PUAbird 已經去回他了：<${url}>`,
-          allowedMentions: { parse: [] },
-        });
-      },
-    });
-    const watch = () => void watchIssues().catch(error => console.error('檢查 GitHub 留言失敗', error.message));
-    watch();
-    setInterval(watch, 120_000);
-  }
-  if (github) {
-    void github.login()
-      .then(login => console.log(`GitHub 帳號：${login}`))
-      .catch(error => console.error('GitHub token 無法使用，請檢查 .env 的 GITHUB_TOKEN', error.message));
-  }
   const rollCalls = () => {
     const today = taipeiDayAt();
     for (const [channelId, thread] of threads) {

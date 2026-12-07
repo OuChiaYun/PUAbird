@@ -13,7 +13,6 @@ PUAbird 是一隻嘴很壞的貓頭鷹。
 | `/remove id:` | 用 ID（例如 `00000001`）移除自己的待辦或每日回報。要完成待辦，使用 `/goal done id:00000001`。 |
 | `/my-summary` | 私下查看自己的待辦和完成紀錄。待辦會顯示編號與截止時間，`date:20261207` 可切換完成紀錄的日期。清單太長時會分成多則訊息。 |
 | `/leaderboard` | **所有人都能用，只有自己看得到**的即時進度：依今天完成筆數由多到少排名（同筆數同名次），每人標出完成和待辦件數，第一則訊息先列出排名，每個人的「完成」「待辦」接在後面的訊息，太長就分成多則，不分頁。 |
-| `/issue title:` | 用 PUAbird 的 GitHub 帳號開 issue，可選填 `body`。會先貼出預覽，按「建立 issue」才送出。也可以 `@PUAbird 幫我開 issue：…`。 |
 | `/budget` | 私下查看本串這輪還剩幾則 @PUAbird 聊天的額度。只有 @PUAbird 聊天會扣額度。 |
 | `/bird-help` | 查看指令說明。 |
 | `/bird-settings time:22:00` | 管理員設定本串每天發布榜單的時間，使用台灣時間 24 小時制。 |
@@ -77,20 +76,6 @@ DISCORD_THREAD_ID=123456789012345678,234567890123456789
 
 `BIRD_BACKEND=openai` 使用獨立的 OpenAI API 額度，需設定 `OPENAI_API_KEY`。
 
-## PUAbird 的 GitHub 帳號
-
-PUAbird 有自己的 GitHub 帳號（目前是 `puabird1206-ops`）。帳號的密碼、2FA 和 email 由擁有者保管，Bot 只拿 token。設定方式：
-
-1. 用 PUAbird 的帳號登入 GitHub，開啟 2FA。
-2. Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token (classic)。Scope 勾 `repo`、`workflow`、`gist`、`notifications`、`read:user`，不要勾 `admin:`、`delete` 開頭的和完整的 `user`；Expiration 選 `No expiration` 就會一直有效。
-3. 在 `.env` 加上 `GITHUB_TOKEN=ghp_…`，重新啟動 Bot。啟動時會印出 `GitHub 帳號：<帳號名稱>`。
-
-要讓 PUAbird 開 issue，再在 `.env` 加上 `GITHUB_REPO=owner/name`（例如 `OuChiaYun/PUAbird`）。成員用 `/issue title:` 或 `@PUAbird 幫我開 issue：…` 提出後，PUAbird 會先貼出預覽，只有提出的人能按「建立 issue」或「取消」；預覽 10 分鐘內有效，每人每天最多 3 則。issue 內文最後會註明是從 Discord 透過 PUAbird 建立，不會附上 Discord 帳號或聊天紀錄。
-
-PUAbird 每 2 分鐘檢查一次 repo 有沒有新的留言和新的 issue／PR。它會回覆三種情況：**它自己開的 issue** 底下的任何留言、任何 issue 或 PR 裡 **@ 它帳號**的留言，以及內文就 @ 它的新 issue 或 PR。PR 會連同程式碼變更（diff）一起讀，做 code review。回覆會 @ 留言的人，給十句以內、專業又具體的解法；對方是 repo 擁有者或協作者時，開頭還會情勒他把 issue 修掉，其他人則改成有禮貌的感謝。它不回自己和其他 bot 的留言，同一個 issue 每天最多回 5 則，回完會在 Discord thread 貼通知和連結。檢查進度存在 `data/github-issues.json`，重啟後只補回最近一小時內的留言。沒有新東西時 GitHub 只回「沒變」（HTTP 304），不算進 API 次數上限。PR 程式碼行旁邊的 review comment 目前不會回。
-
-token 外洩時，到同一頁刪掉它再建一把新的。沒設定 `GITHUB_TOKEN` 時，Bot 照常運作，只是不使用 GitHub。
-
 SQLite 會保存當天串裡的成員訊息和 PUAbird 的回覆，讓 PUAbird 嗆人時能翻當事人今天跟 PUAbird 說過的話、他在串裡的其他發言和當天的 /daily 回報。只保留台灣時間當天，午夜後自動刪除；成員在 Discord 刪除或編輯訊息時會同步刪除或更新。模型會收到抽樣的 thread 文字及需要處理的回報或回嘴內容。請先在 thread 告知成員。SQLite 會保存選中者、點名台詞與回嘴對話。
 
 ## 專案結構
@@ -99,9 +84,6 @@ SQLite 會保存當天串裡的成員訊息和 PUAbird 的回覆，讓 PUAbird �
 src/
   bot.mjs              entry point：連上 Discord、處理 event、scheduler（點名、榜單、待辦公告）
   config.mjs           讀取 .env 並檢查必填設定
-  github.mjs           PUAbird 自己的 GitHub 帳號（用 GITHUB_TOKEN）
-  issues.mjs           開 GitHub issue 的預覽、確認按鈕和每日次數
-  issue-replies.mjs    每 2 分鐘檢查 GitHub：回覆自己開的 issue 的留言，以及標到它的 issue／PR（PR 會看 diff）
   commands.mjs         slash command 的定義與回應（/daily、/goal、/remove…）
   leaderboard.mjs      晚間榜單的排程時間與排版
   goals.mjs            待辦截止時間與待辦公告排版
