@@ -52,10 +52,10 @@ test('待辦預設 22:00 截止、提前兩小時提醒，完成與移除後停�
   assert.equal(checkins.goals.forMorning(day).length, 1);
   assert.match((await invoke(checkins, 'remove', '403', { id: '00000003' }, other)).content, /找不到/);
   assert.match((await invoke(checkins, 'remove', '404', { id: '00000003' })).content, /已移除待辦 #00000003/);
-  assert.match((await invoke(checkins, 'daily', '405', { note: '不是我的', goal: '00000001' }, other)).content, /找不到/);
+  assert.match((await invoke(checkins, 'goal', '405', { action: 'done', id: '00000001', note: '不是我的' }, other)).content, /找不到/);
   assert.equal(checkins.joined(other), false);
 
-  const daily = await invoke(checkins, 'daily', '406', { note: '測試全部通過', goal: '00000001' });
+  const daily = await invoke(checkins, 'goal', '406', { action: 'done', id: '00000001', note: '測試全部通過' });
   assert.match(daily.content, /^\*\*<@111> 的每日進度｜完成待辦 #00000001\*\*\n> 測試全部通過\n-# ID 00000004$/);
   assert.deepEqual(checkins.goals.needingReminder(day + 20 * hour), []);
   assert.match((await invoke(checkins, 'my-summary', '408')).content, /完成 1 筆、待辦 0 件[\s\S]*測試全部通過[\s\S]*待辦：\n- 沒有待辦/);
@@ -157,11 +157,11 @@ test('公開回報和完成清單按人分組，同日多筆可以累計', async
   await invoke(checkins, 'leave', '18');
   assert.deepEqual([...new Set(checkins.completions(day).map(row => row.owner))], [other, '333']);
   assert(checkins.completions(day + DAY).every(row => row.note === null));
+  // Reporting again after /leave brings the member back.
   const paused = await invoke(checkins, 'daily', '19', { note: '想測試' });
-  assert.equal(paused.flags, MessageFlags.Ephemeral);
-  assert.match(paused.content, /rejoin/);
-  await invoke(checkins, 'daily', '20', { note: '重新開始', rejoin: true });
+  assert.notEqual(paused.flags, MessageFlags.Ephemeral);
   assert.equal(checkins.joined(owner), true);
+  assert.deepEqual(commands.find(command => command.name === 'daily').options.map(option => option.name), ['note']);
 });
 
 test('舊版資料搬進統一的資料表後刪除舊表，ID、提醒與榜單進度都保留', () => {
@@ -393,5 +393,5 @@ test('紀錄 ID 一律顯示為 8 位數，輸入時補不補零都可以', asyn
   const state = openState(':memory:');
   t.after(() => state.close());
   assert.match((await invoke(state.checkins, 'remove', '1', { id: 'abc' })).content, /8 位數/);
-  assert.match((await invoke(state.checkins, 'daily', '2', { note: '做完了', goal: 'x' })).content, /8 位數/);
+  assert.match((await invoke(state.checkins, 'goal', '2', { action: 'done', id: 'x' })).content, /8 位數/);
 });

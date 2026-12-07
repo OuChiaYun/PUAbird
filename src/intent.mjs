@@ -15,7 +15,7 @@ export const commandInstructions = `你幫 Discord bot 判斷使用者 @ 它的�
 可用的指令與欄位：
 {"command":"my-summary","date":"YYYYMMDD 可省略"}：看自己的紀錄、待辦、今天做了什麼。
 {"command":"leaderboard"}：看大家今天的完成紀錄與待辦、榜單、排行。
-{"command":"daily","note":"做了什麼，250 字內","goal":"可省略，同時完成的待辦 ID"}：回報、登記今天完成的事。
+{"command":"daily","note":"做了什麼，250 字內"}：回報、登記今天完成的事。完成的是某個待辦時，改用 goal-done。
 {"command":"goal-add","title":"要做的事，120 字內","deadline":"可省略，HH:MM 或 YYYY-MM-DD HH:MM"}：新增待辦、目標、提醒自己要做某事。
 {"command":"goal-done","id":"待辦 ID","note":"可省略"}：把某個待辦標記完成。
 {"command":"remove","id":"紀錄 ID"}：刪除、移除一筆自己的回報或待辦。
@@ -32,7 +32,7 @@ export const commandInstructions = `你幫 Discord bot 判斷使用者 @ 它的�
 const limits = { note: 250, title: 120, deadline: 16, id: 9, date: 8 };
 const required = { daily: ['note'], 'goal-add': ['title'], 'goal-done': ['id'], remove: ['id'] };
 const fields = {
-  'my-summary': ['date'], leaderboard: [], daily: ['note', 'goal'], 'goal-add': ['title', 'deadline'],
+  'my-summary': ['date'], leaderboard: [], daily: ['note'], 'goal-add': ['title', 'deadline'],
   'goal-done': ['id', 'note'], remove: ['id'], budget: [], 'bird-help': [],
 };
 
@@ -50,10 +50,10 @@ export function parseCommand(line) {
   if (!allowed) return null;
   const command = { command: value.command };
   for (const key of allowed) {
-    const field = value[key] ?? value[key === 'goal' ? 'goalId' : key];
+    const field = value[key];
     if (field == null || field === '') continue;
     const text = String(field).trim();
-    if (text) command[key] = text.slice(0, limits[key === 'goal' ? 'id' : key]);
+    if (text) command[key] = text.slice(0, limits[key]);
   }
   if ((required[command.command] ?? []).some(key => !command[key])) return null;
   return command;

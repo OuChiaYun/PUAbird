@@ -21,7 +21,7 @@ test('模型的 JSON 只接受已知指令和欄位，缺必要欄位就當聊�
   assert.deepEqual(parseCommand('{"command":"my-summary"}'), { command: 'my-summary' });
   assert.deepEqual(parseCommand('好的\n{"command":"goal-add","title":" 寫報告 ","deadline":"21:00","extra":"x"}'),
     { command: 'goal-add', title: '寫報告', deadline: '21:00' });
-  assert.deepEqual(parseCommand('{"command":"daily","note":"修好登入","goal":7}'), { command: 'daily', note: '修好登入', goal: '7' });
+  assert.deepEqual(parseCommand('{"command":"daily","note":"修好登入","goal":7}'), { command: 'daily', note: '修好登入' });
   assert.equal(parseCommand('{"command":"none"}'), null);
   assert.equal(parseCommand('{"command":"daily"}'), null);
   assert.equal(parseCommand('{"command":"leave"}'), null);

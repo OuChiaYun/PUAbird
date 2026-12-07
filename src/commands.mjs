@@ -10,10 +10,7 @@ export const checkinCommands = [
   new SlashCommandBuilder().setName('leave').setDescription('退出這個討論串的每日回報與排行'),
   new SlashCommandBuilder().setName('daily').setDescription('公開登記一件完成事項')
     .addStringOption(option => option.setName('note').setDescription('今天做了什麼，原文和鳥的回覆都會公開')
-      .setRequired(true).setMaxLength(250))
-    .addBooleanOption(option => option.setName('rejoin').setDescription('曾退出時，設為 True 可恢復參與'))
-    .addStringOption(option => option.setName('goal').setDescription('完成的待辦 ID，例如 00000001，可選填')
-      .setMinLength(1).setMaxLength(9)),
+      .setRequired(true).setMaxLength(250)),
   new SlashCommandBuilder().setName('goal').setDescription('登記自己的待辦')
     .addSubcommand(command => command.setName('add').setDescription('登記一件預計完成的事')
       .addStringOption(option => option.setName('title').setDescription('預計要完成的事')
@@ -70,8 +67,8 @@ export async function handleCheckinCommand(interaction, checkins, day, birdReply
     return respond([
       '- `/daily note:` 公開回報完成事項，首次使用會自動登記。',
       '- `/goal add title:` 登記待辦，預設今天 22:00 截止。',
-      '- `/goal done id:` 把待辦標記完成，會公開成一筆每日進度。也可以用 `/daily goal:` 附上待辦 ID。',
-      '- `/leave` 退出每日回報。要恢復參與，用 `/daily` 並把 `rejoin` 設為 True。',
+      '- `/goal done id:` 把待辦標記完成，會公開成一筆每日進度。',
+      '- `/leave` 退出每日回報。之後再用 `/daily` 回報一筆就會恢復參與。',
       '- `/remove id:` 移除自己的待辦或每日回報。',
       '- `/leaderboard` 私下查看今天所有人的進度：依完成筆數排名，列出每人的完成事項和待辦。只有你看得到。',
       '- `/my-summary` 私下看自己的完成事項和待辦，可選填完成回報的日期。',
@@ -85,7 +82,7 @@ export async function handleCheckinCommand(interaction, checkins, day, birdReply
   }
   if (commandName === 'leave') {
     return respond(checkins.leave(user.id)
-      ? '你已退出本串的每日回報，之後的榜單會略過你。要回來時，用 /daily 並把 rejoin 設為 True。'
+      ? '你已退出本串的每日回報，之後的榜單會略過你。要回來時，再用 /daily 回報一筆就好。'
       : '你目前沒有加入本串的每日回報。');
   }
   if (commandName === 'goal') {
@@ -103,7 +100,7 @@ export async function handleCheckinCommand(interaction, checkins, day, birdReply
       return respond('請填寫目標名稱和未來的截止時間。格式為 HH:MM 或 YYYY-MM-DD HH:MM，省略時預設今天 22:00。');
     }
     const { optedOut, recordId: id } = checkins.addGoal(user.id, title, deadline, interaction.id);
-    if (optedOut) return respond('你已退出本串的每日回報。請先用 /daily 並將 rejoin 設為 True 恢復參與。');
+    if (optedOut) return respond('你已退出本串的每日回報。請先用 /daily 回報一筆，就會恢復參與。');
     if (id === null) return respond('這次待辦已處理，請用 /my-summary 查看自己的待辦。');
     const entry = recordPost(user.id, '新增待辦', title, `ID ${formatId(id)}｜截止 <t:${Math.floor(deadline / 1000)}:f>`);
     const minutesLeft = Math.max(1, Math.ceil((deadline - interaction.createdTimestamp) / 60_000));
@@ -112,16 +109,14 @@ export async function handleCheckinCommand(interaction, checkins, day, birdReply
   if (commandName === 'daily') {
     const note = options.getString('note', true).trim();
     if (!note) return respond('請填寫今天做了什麼。');
-    const goalInput = options.getString('goal');
-    const goal = goalInput == null ? null : parseId(goalInput);
-    if (goalInput != null && goal === null) return respond('待辦 ID 請填 8 位數字，例如 00000001。');
-    return postDaily(note, goal, options.getBoolean('rejoin') === true);
+    // Reporting is how a member who used /leave comes back.
+    return postDaily(note, null, true);
   }
   // Saves a daily report, optionally completing one of the member's goals, and posts it.
   async function postDaily(note, goal, rejoin) {
     const saved = checkins.checkin(user.id, day, note, interaction.id, rejoin, goal);
-    if (saved.optedOut) return respond('你已退出本串的每日回報。要重新加入，請用 /daily 並把 rejoin 設為 True。');
-    if (saved.invalidGoal) return respond('找不到這筆還沒完成的待辦。請確認 ID，或省略 goal 直接回報。');
+    if (saved.optedOut) return respond('你已退出本串的每日回報。先用 /daily 回報一筆，就會恢復參與。');
+    if (saved.invalidGoal) return respond('找不到這筆還沒完成的待辦。請用 /my-summary 確認 ID。');
     if (!saved.changes) return respond('這次回報已處理，請用 /my-summary 查看自己的紀錄。');
     const heading = goal === null ? '的每日進度' : `的每日進度｜完成待辦 #${formatId(goal)}`;
     const entry = recordPost(user.id, heading, note, `ID ${formatId(saved.recordId)}`);
