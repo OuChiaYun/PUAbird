@@ -143,7 +143,7 @@ function aboutMember(state, userId, now, exclude) {
   const day = taipeiDayAt(now);
   return {
     ...state.chat.about(userId, day, exclude),
-    reports: state.checkins.completions(day, 1, userId).map(row => row.note).filter(Boolean),
+    reports: state.checkins.completions(day, userId).map(row => row.note).filter(Boolean),
   };
 }
 
@@ -319,16 +319,9 @@ function budgetText(state, now) {
 }
 
 // Runs a daily-report or goal command; PUAbird's reply under a post never counts toward the budget.
+// The reply is about that one post only, so the model gets no chat history or past records.
 function runCheckinCommand(thread, interaction, day) {
-  return handleCheckinCommand(interaction, thread.state.checkins, day, async (task, input) => {
-    const context = await chatContext(interaction.channel, interaction.createdTimestamp).catch(() => []);
-    return generateReply(thread.state, task, {
-      target: aboutMember(thread.state, interaction.user.id, interaction.createdTimestamp),
-      ...input,
-      date: new Date(day + 8 * 3_600_000).toISOString().slice(0, 10),
-      thread: threadContext(context, interaction.user.id),
-    });
-  });
+  return handleCheckinCommand(interaction, thread.state.checkins, day, (task, input) => generateReply(thread.state, task, input));
 }
 
 // "@PUAbird 我今天的紀錄" and the like: runs the command the member means and returns true, or

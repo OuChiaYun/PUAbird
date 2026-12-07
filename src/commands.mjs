@@ -1,13 +1,9 @@
 // Slash commands for daily reports and goals, and how each one answers.
 import { escapeMarkdown, InteractionContextType, MessageFlags, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
-import { completionsPerPage } from './db/checkins.mjs';
 import { goalDeadline, goalLine, morningGoalTime } from './goals.mjs';
 import { formatId, parseId } from './ids.mjs';
 import { preview } from './leaderboard.mjs';
 import { checkinQuip, goalQuip } from './persona/lines.mjs';
-
-const completionPageOption = option => option.setName('page').setDescription('頁碼，每頁 5 筆')
-  .setMinValue(1).setMaxValue(1000000);
 
 export const checkinCommands = [
   new SlashCommandBuilder().setName('leave').setDescription('退出這個討論串的每日回報與排行'),
@@ -34,8 +30,7 @@ export const checkinCommands = [
   new SlashCommandBuilder().setName('my-summary').setDescription('私下查看自己的待辦與每日回報')
     .addStringOption(option => option.setName('date').setDescription('日期 YYYYMMDD，例如 20261207。預設今天（台灣時間）')
       .setMinLength(8).setMaxLength(8)),
-  new SlashCommandBuilder().setName('leaderboard').setDescription('私下查看今天大家的完成紀錄和目前的待辦')
-    .addIntegerOption(completionPageOption),
+  new SlashCommandBuilder().setName('leaderboard').setDescription('私下查看今天大家的完成紀錄和目前的待辦'),
   new SlashCommandBuilder().setName('test-leaderboard').setDescription('私下預覽每天自動發布的榜單')
     .addBooleanOption(option => option.setName('sample').setDescription('用兩位虛構成員測試')),
   new SlashCommandBuilder().setName('budget').setDescription('查詢本串還剩幾則 @情勒鳥 聊天額度'),
@@ -153,19 +148,13 @@ export async function handleCheckinCommand(interaction, checkins, day, birdReply
   }
   if (commandName === 'leaderboard' || commandName === 'my-summary') {
     const personal = commandName === 'my-summary';
-    const page = personal ? 1 : options.getInteger('page') ?? 1;
     const dateInput = personal ? options.getString('date') : null;
     const date = dateInput?.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
     if (dateInput && (!/^\d{8}$/.test(dateInput) || !validDate(date))) return respond('請輸入有效日期（例如 20261207）。');
     const selectedDay = date ? Date.parse(`${date}T00:00:00+08:00`) : day;
-    const rows = checkins.completions(selectedDay, page, personal ? user.id : null);
-    const send = respond;
-    if (!personal && !rows.length) {
-      return send(page > 1 ? '這一頁沒有完成紀錄。' : '這個討論串今天還沒有完成紀錄。');
-    }
-    const { total, pending_total: pendingTotal, row_count: rowCount } =
-      rows[0] ?? { total: 0, pending_total: 0, row_count: 0 };
-    const pages = Math.ceil(rowCount / completionsPerPage);
+    const rows = checkins.completions(selectedDay, personal ? user.id : null);
+    if (!personal && !rows.length) return respond('這個討論串今天還沒有完成紀錄。');
+    const { total, pending_total: pendingTotal } = rows[0] ?? { total: 0, pending_total: 0 };
     const heading = personal ? `我${date ?? '今天'}完成了什麼` : '今日完成紀錄與待辦';
     const counts = personal ? `共 ${total} 筆` : `完成 ${total} 筆、待辦 ${pendingTotal} 件`;
     const lines = [`**${heading}（台灣時間）｜${counts}**`];
@@ -174,7 +163,7 @@ export async function handleCheckinCommand(interaction, checkins, day, birdReply
     for (const row of rows) {
       if (!personal && owner !== row.owner) {
         owner = row.owner;
-        lines.push('', `**<@${owner}>**${row.owner_row > 1 ? '（續）' : ''}`);
+        lines.push('', `**<@${owner}>**`);
       }
       if (row.kind === 'goal') {
         lines.push(`- **待辦** ${goalDue({ id: row.record_id, title: row.note, due: row.due }, interaction.createdTimestamp)}`);
@@ -193,19 +182,16 @@ export async function handleCheckinCommand(interaction, checkins, day, birdReply
       if (!pendingGoals.length) lines.push('目前沒有待辦事項。');
       if (rows.length || pendingGoals.length) lines.push('', '移除紀錄時，用 /remove 並填入該筆的 ID。');
     }
-    if (!personal && pages > 1) {
-      lines.push('', `第 ${page} / ${pages} 頁。${page < pages
-        ? ` 用 /leaderboard page:${page + 1} 看下一頁。` : ''}`);
-    }
     const content = lines.join('\n');
-    if (personal && content.length > 2000) {
+    // Too long for one Discord message: the full list goes in an attachment.
+    if (content.length > 2000) {
       return interaction.reply({
-        content: `${heading}｜共 ${total} 筆。另有 ${pendingGoals.length} 件待辦，完整清單在附件。`,
+        content: `${heading}｜${counts}${personal ? `，另有 ${pendingGoals.length} 件待辦` : ''}。完整清單在附件。`,
         flags: MessageFlags.Ephemeral,
-        files: [{ attachment: Buffer.from(content, 'utf8'), name: 'my-summary.txt' }],
+        files: [{ attachment: Buffer.from(content, 'utf8'), name: `${commandName}.txt` }],
       });
     }
-    return send(content);
+    return respond(content);
   }
   if (commandName === 'bird-settings') {
     if (!canManageLeaderboard(interaction)) {

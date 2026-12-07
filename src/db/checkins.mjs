@@ -2,7 +2,6 @@
 import { openScheduledPosts } from './posts.mjs';
 import { initializeRecords } from './schema.mjs';
 
-export const completionsPerPage = 5;
 
 const defaultLeaderboardTime = '22:00';
 
@@ -77,7 +76,6 @@ export function openCheckins(db) {
       ) AS owner_row
     FROM records
     ORDER BY owner, owner_row
-    LIMIT ? OFFSET ?
   `);
   return {
     goals,
@@ -112,8 +110,8 @@ export function openCheckins(db) {
       });
     },
     leaderboardRows: day => leaderboardRows.all(day),
-    completions: (day, page, owner = null) => completions.all(day, owner, owner, owner,
-      owner === null ? completionsPerPage : -1, owner === null ? (page - 1) * completionsPerPage : 0),
+    // Everyone's daily reports for the day plus their open goals, or only one member's reports.
+    completions: (day, owner = null) => completions.all(day, owner, owner, owner),
   };
 }
 

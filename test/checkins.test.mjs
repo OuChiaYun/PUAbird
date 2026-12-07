@@ -116,7 +116,7 @@ test('公開回報和完成清單按人分組，同日多筆可以累計', async
   assert.equal(checkins.joined(owner), true);
   const second = await invoke(checkins, 'daily', '14', { note: '開 PR\n等 review' }, owner, async (task, { note }) => {
     assert.equal(task, '每日回報接話');
-    assert.equal(checkins.completions(day, 1, owner)[0].note, note);
+    assert.equal(checkins.completions(day, owner)[0].note, note);
     return 'PR 都開了，下一題叫等 review。';
   });
   assert.match(second.content, /^\*\*<@111> 的每日進度\*\*\n> 開 PR\n> 等 review\n-# ID 00000002\n\nPR 都開了/);
@@ -133,8 +133,8 @@ test('公開回報和完成清單按人分組，同日多筆可以累計', async
   assert.doesNotMatch(board.content, /七日內|七日外|昨天完成/);
   assert.equal(otherThread.checkins.joined(owner), false);
   await invoke(checkins, 'leave', '18');
-  assert.deepEqual(checkins.completions(day, 1).map(row => row.owner), [other, '333']);
-  assert(checkins.completions(day + DAY, 1).every(row => row.note === null));
+  assert.deepEqual(checkins.completions(day).map(row => row.owner), [other, '333']);
+  assert(checkins.completions(day + DAY).every(row => row.note === null));
   const paused = await invoke(checkins, 'daily', '19', { note: '想測試' });
   assert.equal(paused.flags, MessageFlags.Ephemeral);
   assert.match(paused.content, /rejoin/);
@@ -164,8 +164,8 @@ test('舊版資料搬進統一的資料表後刪除舊表，ID、提醒與榜單
     `);
     const checkins = openCheckins(db);
     assert.equal(checkins.joined(owner), true);
-    assert.equal(checkins.completions(day, 1, owner)[0].note, '舊版紀錄');
-    assert.equal(checkins.completions(day, 1, owner)[0].record_id, 8);
+    assert.equal(checkins.completions(day, owner)[0].note, '舊版紀錄');
+    assert.equal(checkins.completions(day, owner)[0].record_id, 8);
     assert.equal(openCheckins(db).goals.forOwner(owner)[0].id, 7);
     assert.equal(openCheckins(db).leaderboardRows(day).length, 1);
     assert.deepEqual(checkins.posts.get(`leaderboard:${day}`), { pages: ['舊榜單'], sent: 1 });
@@ -173,7 +173,7 @@ test('舊版資料搬進統一的資料表後刪除舊表，ID、提醒與榜單
     assert.deepEqual(checkins.posts.get(`morning:${day}`), { pages: ['早安'], sent: 0 });
     assert.deepEqual(checkins.goals.needingReminder(day + DAY - 3_600_000), []);
     assert.equal(checkins.removeRecord(owner, 8), '每日回報');
-    assert.deepEqual(openCheckins(db).completions(day, 1, owner), []);
+    assert.deepEqual(openCheckins(db).completions(day, owner), []);
     const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").all().map(row => row.name);
     assert.deepEqual(tables, ['activity_records', 'checkin_members', 'leaderboard_settings', 'scheduled_posts', 'sqlite_sequence']);
     assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
@@ -264,7 +264,7 @@ test('個人總結僅限本人，支援日期和長清單，且只能移除自�
   assert.match((await invoke(checkins, 'my-summary', '23', { date: '20260230' })).content, /請輸入有效日期/);
   assert.match((await invoke(checkins, 'remove', '24', { id: '#00000001' }, other)).content, /找不到/);
   assert.match((await invoke(checkins, 'remove', '25', { id: '#00000001' })).content, /已移除每日回報/);
-  assert.deepEqual(checkins.completions(day, 1, owner), []);
+  assert.deepEqual(checkins.completions(day, owner), []);
   for (let index = 0; index < 20; index++) {
     checkins.checkin(owner, day, `事項 ${index} ${'測'.repeat(90)}`, String(123456789012345680n + BigInt(index)));
   }
@@ -273,8 +273,11 @@ test('個人總結僅限本人，支援日期和長清單，且只能移除自�
   assert.match(longSummary.content, /共 20 筆/);
   assert.match(longSummary.files[0].attachment.toString('utf8'), /事項 0 /);
   assert.match(longSummary.files[0].attachment.toString('utf8'), /事項 19 /);
-  const nextPage = await invoke(checkins, 'leaderboard', '27', { page: 2 });
-  assert.match(nextPage.content, /<@111>\*\*（續）/);
+  const longBoard = await invoke(checkins, 'leaderboard', '27');
+  assert.equal(longBoard.flags, MessageFlags.Ephemeral);
+  assert.match(longBoard.content, /今日完成紀錄與待辦｜完成 21 筆、待辦 0 件。完整清單在附件/);
+  assert.match(longBoard.files[0].attachment.toString('utf8'), /事項 19 /);
+  assert.deepEqual(checkinCommands.find(command => command.name === 'leaderboard').toJSON().options, []);
 });
 
 test('待辦和每日回報用同一種 ID：共用短 ID、以互動 ID 防重複，移除後不重用', t => {

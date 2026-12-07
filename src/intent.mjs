@@ -79,7 +79,7 @@ export function commandContext(input, checkins, userId, day, now) {
       id: formatId(goal.id), title: goal.title,
       due: new Date(goal.due + 8 * 3_600_000).toISOString().slice(0, 16).replace('T', ' '),
     })),
-    records: checkins.completions(day, 1, userId).filter(row => row.kind !== 'goal' && row.note !== null)
+    records: checkins.completions(day, userId).filter(row => row.kind !== 'goal' && row.note !== null)
       .map(row => ({ id: formatId(row.record_id), note: row.note })),
   };
 }
