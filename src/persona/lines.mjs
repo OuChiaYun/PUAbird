@@ -88,11 +88,14 @@ export function noteFallback(random = randomInt) {
   return noteLines[random(noteLines.length)];
 }
 
-// 早上待辦公告的 Note（加油打氣），模型寫不出來時用。
+// 早上待辦公告的 Note（有點賤的打氣），模型寫不出來時用。
 const morningNoteLines = [
   '早安。提醒一下，待辦放著不會發酵成功，只會發酵成你的黑歷史。',
   '你的待辦清單不是 README，寫得再漂亮也不會自己跑起來。去 run 一下吧。',
   '拖延的最高境界，是把「明天再說」說到變成部落格系列文。今天就斷更它。',
   '世界上最快的演算法，是你決定現在打開待辦的那一秒。剩下的複雜度，交給中午的便當。',
-]
+];
+
+export function morningNoteFallback(random = randomInt) {
+  return morningNoteLines[random(morningNoteLines.length)];
 }
