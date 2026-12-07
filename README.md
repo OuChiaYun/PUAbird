@@ -76,6 +76,16 @@ DISCORD_THREAD_ID=123456789012345678,234567890123456789
 
 `BIRD_BACKEND=openai` 使用獨立的 OpenAI API 額度，需設定 `OPENAI_API_KEY`。
 
+## PUAbird 的 GitHub 帳號
+
+PUAbird 有自己的 GitHub 帳號 `PUAbird-bot`。帳號的密碼、2FA 和 email 由擁有者保管，Bot 只拿 token。設定方式：
+
+1. 用 `PUAbird-bot` 登入 GitHub，開啟 2FA。
+2. Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token (classic)。Scope 只勾 `public_repo`；Expiration 選 `No expiration` 就會一直有效。
+3. 在 `.env` 加上 `GITHUB_TOKEN=ghp_…`，重新啟動 Bot。啟動時會印出 `GitHub 帳號：PUAbird-bot`。
+
+token 外洩時，到同一頁刪掉它再建一把新的。沒設定 `GITHUB_TOKEN` 時，Bot 照常運作，只是不使用 GitHub。
+
 SQLite 會保存當天串裡的成員訊息和 PUAbird 的回覆，讓 PUAbird 嗆人時能翻當事人今天跟 PUAbird 說過的話、他在串裡的其他發言和當天的 /daily 回報。只保留台灣時間當天，午夜後自動刪除；成員在 Discord 刪除或編輯訊息時會同步刪除或更新。模型會收到抽樣的 thread 文字及需要處理的回報或回嘴內容。請先在 thread 告知成員。SQLite 會保存選中者、點名台詞與回嘴對話。
 
 ## 專案結構
@@ -84,6 +94,7 @@ SQLite 會保存當天串裡的成員訊息和 PUAbird 的回覆，讓 PUAbird �
 src/
   bot.mjs              entry point：連上 Discord、處理 event、scheduler（點名、榜單、待辦公告）
   config.mjs           讀取 .env 並檢查必填設定
+  github.mjs           PUAbird 自己的 GitHub 帳號（用 GITHUB_TOKEN）
   commands.mjs         slash command 的定義與回應（/daily、/goal、/remove…）
   leaderboard.mjs      晚間榜單的排程時間與排版
   goals.mjs            待辦截止時間與待辦公告排版

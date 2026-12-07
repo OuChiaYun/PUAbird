@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { chatWindow, roastRequest, samplesByAuthor, selectMembers, threadContext } from '../src/chat.mjs';
 import { openCodexBudget } from '../src/db/budget.mjs';
 import { openState } from '../src/db/index.mjs';
+import { createGitHub } from '../src/github.mjs';
 import { instructions as instructionsPrompt } from '../src/persona/index.mjs';
 import { BUDGETED_TASK, createBird, generateWithBudget, parseMentionReply } from '../src/model/bird.mjs';
 import { codexLimitSnapshot, createCodexLimitsReader } from '../src/model/codex.mjs';
@@ -319,3 +320,16 @@ test('回覆用了禁用詞就重寫一次，重寫還是有就交給備用句',
 function instructionsText() {
   return instructionsPrompt;
 }
+
+test('GitHub：沒有 token 就不啟用，有 token 時用它查出自己的帳號', async () => {
+  assert.equal(createGitHub(undefined), null);
+  let seen;
+  const github = createGitHub('ghp_test', async (url, options) => {
+    seen = { url, auth: options.headers.Authorization };
+    return { ok: true, json: async () => ({ login: 'PUAbird-bot' }) };
+  });
+  assert.equal(await github.login(), 'PUAbird-bot');
+  assert.deepEqual(seen, { url: 'https://api.github.com/user', auth: 'Bearer ghp_test' });
+  const broken = createGitHub('bad', async () => ({ ok: false, status: 401 }));
+  await assert.rejects(broken.login(), /401/);
+});

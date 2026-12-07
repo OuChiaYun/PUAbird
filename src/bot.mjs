@@ -8,10 +8,11 @@ import {
 } from 'discord.js';
 import { chatWindow, roastRequest, selectMembers, threadContext } from './chat.mjs';
 import { canManageLeaderboard, checkinCommands, handleCheckinCommand } from './commands.mjs';
-import { backend, channelIds, codexBin, key, model, token } from './config.mjs';
+import { backend, channelIds, codexBin, githubToken, key, model, token } from './config.mjs';
 import { MESSAGE_LIMIT } from './db/budget.mjs';
 import { openState } from './db/index.mjs';
 import { LIMIT } from './db/rollcall.mjs';
+import { createGitHub } from './github.mjs';
 import { buildMorningBoard, goalBoard, morningGoalTime, nextMorningAt } from './goals.mjs';
 import { commandContext, looksLikeCommand, messageInteraction, ruleCommand, slashCommand } from './intent.mjs';
 import { buildDailyLeaderboard, noteOf, scheduledLeaderboardDay } from './leaderboard.mjs';
@@ -624,6 +625,12 @@ async function registerLeaderboardPreview() {
 
 client.once(Events.ClientReady, ready => {
   console.log(`PUAbird 已上線（${ready.user.tag}，${backend} 模式，${threads.size} 個討論串）`);
+  const github = createGitHub(githubToken);
+  if (github) {
+    void github.login()
+      .then(login => console.log(`GitHub 帳號：${login}`))
+      .catch(error => console.error('GitHub token 無法使用，請檢查 .env 的 GITHUB_TOKEN', error.message));
+  }
   const rollCalls = () => {
     const today = taipeiDayAt();
     for (const [channelId, thread] of threads) {
