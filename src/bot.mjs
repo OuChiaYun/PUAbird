@@ -13,6 +13,7 @@ import { MESSAGE_LIMIT } from './db/budget.mjs';
 import { openState } from './db/index.mjs';
 import { LIMIT } from './db/rollcall.mjs';
 import { goalBoard, goalLine, morningGoalTime, reminderKey } from './goals.mjs';
+import { commandContext, looksLikeCommand, messageInteraction, ruleCommand, slashCommand } from './intent.mjs';
 import { buildDailyLeaderboard, scheduledLeaderboardDay } from './leaderboard.mjs';
 import { BUDGETED_TASK, createBird, generateWithBudget, parseMentionReply } from './model/bird.mjs';
 import { createCodexLimitsReader, createCodexRunner } from './model/codex.mjs';
@@ -308,6 +309,52 @@ async function publishGoalAnnouncements(channelId, thread) {
   }
 }
 
+function budgetText(state, now) {
+  const { codex, limit, remaining, blocked } = modelBudget(state, now);
+  const reset = !codex ? '台灣時間午夜重置。' : codex.reset_at
+    ? `依 Codex 額度視窗重置，下次檢查點 <t:${Math.floor(codex.reset_at / 1000)}:R>。`
+    : '等 Codex 回報額度重置時間。';
+  return blocked ? blockedNotice : `本串這輪還剩 **${remaining} / ${limit} 則** @情勒鳥 聊天額度。${reset}
+-# 只有 @ 鳥聊天會扣額度；/daily、點名、回嘴、榜單、待辦提醒和 @ 鳥代下指令都不扣。`;
+}
+
+// Runs a daily-report or goal command; PUAbird's reply under a post never counts toward the budget.
+function runCheckinCommand(thread, interaction, day) {
+  return handleCheckinCommand(interaction, thread.state.checkins, day, async (task, input) => {
+    const context = await chatContext(interaction.channel, interaction.createdTimestamp).catch(() => []);
+    return generateReply(thread.state, task, {
+      target: aboutMember(thread.state, interaction.user.id, interaction.createdTimestamp),
+      ...input,
+      date: new Date(day + 8 * 3_600_000).toISOString().slice(0, 10),
+      thread: threadContext(context, interaction.user.id),
+    });
+  });
+}
+
+// "@PUAbird 我今天的紀錄" and the like: runs the command the member means and returns true, or
+// returns false so the message is handled as chat. Works even when the chat budget is used up.
+async function runMentionCommand(thread, message, input) {
+  if (!looksLikeCommand(input)) return false;
+  const { checkins } = thread.state;
+  const day = taipeiDayAt(message.createdTimestamp);
+  let command = null;
+  if (!modelBudget(thread.state).blocked) {
+    command = await bird.command(commandContext(input, checkins, message.author.id, day, message.createdTimestamp))
+      .catch(error => {
+        console.error('判斷 @ 指令失敗', error.code ?? error.message);
+        return ruleCommand(input);
+      });
+  } else {
+    command = ruleCommand(input);
+  }
+  if (!command || command.command === 'none') return false;
+  const { commandName, options } = slashCommand(command);
+  const interaction = messageInteraction(message, commandName, options);
+  if (commandName === 'budget') await interaction.reply({ content: budgetText(thread.state, Date.now()) });
+  else await runCheckinCommand(thread, interaction, day);
+  return true;
+}
+
 async function handleInteraction(interaction) {
   const thread = threads.get(interaction.channelId);
   if (interaction.isChatInputCommand() && checkinCommands.some(command => command.name === interaction.commandName)) {
@@ -316,15 +363,7 @@ async function handleInteraction(interaction) {
     }
     const day = taipeiDayAt(interaction.createdTimestamp);
     if (interaction.commandName === 'budget') {
-      const { codex, limit, remaining, blocked } = modelBudget(thread.state, interaction.createdTimestamp);
-      const reset = !codex ? '台灣時間午夜重置。' : codex.reset_at
-        ? `依 Codex 額度視窗重置，下次檢查點 <t:${Math.floor(codex.reset_at / 1000)}:R>。`
-        : '等 Codex 回報額度重置時間。';
-      return interaction.reply({
-        content: blocked ? blockedNotice : `本串這輪還剩 **${remaining} / ${limit} 則** @情勒鳥 聊天額度。${reset}
--# 只有 @ 鳥聊天會扣額度；/daily、點名、回嘴、榜單和待辦提醒都不扣。`,
-        flags: MessageFlags.Ephemeral,
-      });
+      return interaction.reply({ content: budgetText(thread.state, interaction.createdTimestamp), flags: MessageFlags.Ephemeral });
     }
     if (interaction.commandName === 'test-leaderboard') {
       if (!canManageLeaderboard(interaction)) {
@@ -351,15 +390,7 @@ async function handleInteraction(interaction) {
       }
       return;
     }
-    return handleCheckinCommand(interaction, thread.state.checkins, day, async (task, input) => {
-      const context = await chatContext(interaction.channel, interaction.createdTimestamp).catch(() => []);
-      return generateReply(thread.state, task, {
-        target: aboutMember(thread.state, interaction.user.id, interaction.createdTimestamp),
-        ...input,
-        date: new Date(day + 8 * 3_600_000).toISOString().slice(0, 10),
-        thread: threadContext(context, interaction.user.id),
-      });
-    });
+    return runCheckinCommand(thread, interaction, day);
   }
   if (!thread || !(interaction.isButton() || interaction.isModalSubmit())) return;
   const { state, pending } = thread;
@@ -450,10 +481,19 @@ async function handleMessage(message) {
     at: message.createdTimestamp, content: message.content,
     toBird: Boolean(manual) || message.mentions.repliedUser?.id === client.user.id,
   });
+  const authorId = message.author.id;
+  if (manual && !manual.targets.length) {
+    if (manualRoasts.has(authorId)) return;
+    manualRoasts.add(authorId);
+    try {
+      if (await runMentionCommand(thread, message, manual.input)) return;
+    } finally {
+      manualRoasts.delete(authorId);
+    }
+  }
   const now = Date.now();
   const budget = modelBudget(state, now);
   if (budget.blocked || (manual && !budget.chat)) return;
-  const authorId = message.author.id;
   if (manual) {
     if (manualRoasts.has(authorId) || manualRoasts.size >= 2) return;
     manualRoasts.add(authorId);

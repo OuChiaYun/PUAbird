@@ -80,6 +80,7 @@ export async function handleCheckinCommand(interaction, checkins, day, birdReply
       '- `/leaderboard` 私下查看今天大家的完成紀錄和待辦。',
       '- `/my-summary` 私下看自己的待辦與完成清單，可選填完成回報的日期。',
       '- `/budget` 查剩餘的 @ 鳥聊天額度。只有 @ 鳥聊天會扣額度。',
+      '- 也可以直接 `@情勒鳥 記錄`、`@情勒鳥 幫我新增待辦 寫報告`，鳥會幫你執行最接近的指令，不扣額度。',
       '- `/bird-settings time:` 設定每日榜單時間（管理員）。',
       '- `/test-leaderboard` 私下預覽每日榜單（管理員）。',
       '',

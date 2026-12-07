@@ -1,5 +1,6 @@
 // Calling the model: the Codex CLI or the OpenAI Responses API, plus cleaning up its answer.
 import { MESSAGE_LIMIT } from '../db/budget.mjs';
+import { commandInstructions, parseCommand } from '../intent.mjs';
 import { instructions } from '../persona/index.mjs';
 import { taipeiDayAt } from '../time.mjs';
 
@@ -7,22 +8,21 @@ import { taipeiDayAt } from '../time.mjs';
 // roll calls, comebacks, leaderboard summaries, goal reminders and unprompted remarks are free.
 export const BUDGETED_TASK = '被標註聊天';
 
+// Returns bird(task, context), which writes PUAbird's line, and bird.command(context), which
+// reads which slash command an @ message means (null when it is just chat).
 export function createBird({ backend, key, model, request = fetch, runCodex }) {
   const runCli = backend === 'codex' ? runCodex : undefined;
   if (backend !== 'openai' && !runCli) throw new Error(`缺少 ${backend} CLI 執行設定`);
-  return async (task, context) => {
-    if (runCli) {
-      return cleanLine(task, await runCli(`${instructions}\n\n聊天資料（JSON）\n${JSON.stringify({ task, ...context })}`));
-    }
-
+  const run = async (system, input, maxTokens) => {
+    if (runCli) return runCli(`${system}\n\n聊天資料（JSON）\n${input}`);
     const response = await request('https://api.openai.com/v1/responses', {
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model,
-        instructions,
-        input: JSON.stringify({ task, ...context }),
-        max_output_tokens: task === '被標註聊天' ? 850 : 400,
+        instructions: system,
+        input,
+        max_output_tokens: maxTokens,
         reasoning: { effort: 'none' },
         store: false,
       }),
@@ -30,10 +30,13 @@ export function createBird({ backend, key, model, request = fetch, runCodex }) {
     });
     if (!response.ok) throw new Error(`OpenAI API HTTP ${response.status}`);
     const result = await response.json();
-    const line = result.output?.flatMap(item => item.content ?? [])
+    return result.output?.flatMap(item => item.content ?? [])
       .filter(item => item.type === 'output_text').map(item => item.text).join('').trim();
-    return cleanLine(task, line);
   };
+  const bird = async (task, context) => cleanLine(task,
+    await run(instructions, JSON.stringify({ task, ...context }), task === '被標註聊天' ? 850 : 400));
+  bird.command = async context => parseCommand(await run(commandInstructions, JSON.stringify(context), 200));
+  return bird;
 }
 
 export async function generateWithBudget(budget, generate, task, context, now = Date.now(),
