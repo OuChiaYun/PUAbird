@@ -405,7 +405,7 @@ async function handleInteraction(interaction) {
   const call = state.rollCall.get(round, userId);
   if (round !== roundAt() || !call?.posted) return respond('這輪已結束，等下次晚點名吧。');
   const turns = JSON.parse(call.turns);
-  if (turns.length >= LIMIT) return respond('今晚三次回嘴都用完啦。啾！');
+  if (turns.length >= LIMIT) return respond('今晚三次回嘴都用完啦，貓頭鷹也是要休息的。');
   if (modelBudget(state).blocked) return respond(blockedNotice);
   const session = `${round}:${userId}`;
   if (pending.has(session)) return respond('鳥還在想上一句，等一下再回嘴。');
